@@ -8,6 +8,7 @@ Public ward sites and leader portals, one per ward, at addresses like `/provo-ys
 
 - `npm run dev`: site on 5173, API on 3001
 - `npm run check`: types, lint, tests, migration check and build. Run it before you call work done. CI runs the same thing.
+- `npm run worker`: the built site in Cloudflare's runtime, on your computer
 - `npx vitest run tests/privacy.test.ts`: one test file. Tests use an in-memory Postgres and never touch the database in `.env`.
 - `npm run db:generate -- --name what_changed`, then `npm run db:migrate`: change the database
 
@@ -15,9 +16,18 @@ Public ward sites and leader portals, one per ward, at addresses like `/provo-ys
 
 - `shared/contract.ts`: every API endpoint's types. Both sides are built against it.
 - `shared/inputs.ts`: what the API accepts (zod). `shared/permissions.ts`: roles. `shared/time.ts`: Mountain Time. `shared/schedule.ts`: works out open appointment times.
-- `server/schema.ts`: tables. `server/routes/`: endpoints. `api/index.ts`: the one Vercel function.
+- `server/schema.ts`: tables. `server/routes/`: endpoints. `api/index.ts`: the one Vercel function. `worker/index.ts`: the same site as a Cloudflare Worker.
 - `src/components/ui/`: buttons, fields, forms, cards, dialogs. `src/index.css`: every color and font.
 - `src/pages/`: one file per page. `src/pages/portal/`: one file per portal section.
+
+## Hosting
+
+- The real site is on Vercel and is moving to Cloudflare (`specs/cloudflare-and-texting.md`). Until it has, everything must work on both.
+- Anything that depends on the host goes through `server/host.ts`: photos, work after the answer, the visitor's address, and `stage()`, which says whether this is the real site. Never read `VERCEL` or `VERCEL_ENV` anywhere else.
+- A Worker refuses to run without `SITE_STAGE`, because guessing wrong would turn off secure cookies and rate limits.
+- Redirects, headers and link previews are in `shared/hosting.ts`. Change `vercel.json` to match. `tests/hosting.test.ts` checks.
+- Workers can't make random values or connect to anything while a file loads. Do it inside a function.
+- `public/.assetsignore` keeps photos we don't have the rights to off Cloudflare.
 
 ## Wards
 

@@ -6,6 +6,7 @@
   "include": [
     "server",
     "api",
+    "worker",
     "shared",
     "tests",
     "drizzle.config.ts"

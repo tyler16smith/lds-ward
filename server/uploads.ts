@@ -2,10 +2,10 @@ import { createReadStream } from 'node:fs'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
-import { del, get, put } from '@vercel/blob'
 import { sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { db, rowsOf } from './db.ts'
+import { host, stage } from './host.ts'
 import { badRequest, unavailable } from './http.ts'
 
 // Vercel rejects request bodies over 4.5 MB, so stay under it everywhere.
@@ -19,9 +19,6 @@ const contentTypes: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
 }
-
-// Vercel sets one of these when a Blob store is connected to the project.
-const hasBlobStore = () => Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID)
 
 // Trust the file's contents, not the name or type the browser sent.
 function imageExtension(buf: Buffer) {
@@ -43,9 +40,10 @@ export async function saveUpload(file: File) {
   if (!ext) throw badRequest('Photos must be JPEG, PNG, GIF or WebP.')
   const name = `${nanoid(16)}.${ext}`
 
-  if (hasBlobStore()) {
-    await put(`uploads/${name}`, buf, { access: 'private', contentType: contentTypes[ext] })
-  } else if (process.env.VERCEL) {
+  const store = host().photos
+  if (store) {
+    await store.put(name, buf, contentTypes[ext])
+  } else if (stage() !== 'local') {
     throw unavailable('Photo uploads are not set up yet.')
   } else {
     await mkdir(uploadDir(), { recursive: true })
@@ -70,9 +68,10 @@ export async function readUpload(name: string) {
   if (!match) return null
   const contentType = contentTypes[match[1]]
 
-  if (hasBlobStore()) {
-    const result = await get(`uploads/${name}`, { access: 'private' })
-    return result?.stream ? { body: result.stream, contentType } : null
+  const store = host().photos
+  if (store) {
+    const body = await store.get(name)
+    return body ? { body, contentType } : null
   }
   const file = path.join(uploadDir(), name)
   if (!(await stat(file).catch(() => null))) return null
@@ -95,7 +94,8 @@ export async function removeUnusedUpload(url: string | null) {
       LIMIT 1
     `)
     if (rowsOf(result).length > 0) return
-    if (hasBlobStore()) await del(`uploads/${name}`)
+    const store = host().photos
+    if (store) await store.delete(name)
     else await rm(path.join(uploadDir(), name), { force: true })
   } catch (err) {
     console.error('Could not delete an unused photo file', err)

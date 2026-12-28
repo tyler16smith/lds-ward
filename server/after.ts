@@ -1,9 +1,9 @@
-import { waitUntil } from '@vercel/functions'
+import { host } from './host.ts'
 
 const running = new Set<Promise<void>>()
 
 /**
- * Work nobody should wait for, like telling Google about a booking. Vercel keeps the function alive
+ * Work nobody should wait for, like telling Google about a booking. The host keeps the server alive
  * until it's done. It can still be cut short, so whatever runs here must be caught up some other way.
  */
 export function after(what: string, work: () => Promise<unknown>) {
@@ -14,7 +14,7 @@ export function after(what: string, work: () => Promise<unknown>) {
     )
     .finally(() => running.delete(task))
   running.add(task)
-  waitUntil(task)
+  host().keepAlive(task)
 }
 
 /** Waits for everything started so far. For tests. */

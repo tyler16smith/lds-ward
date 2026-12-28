@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Tyler's Cloudflare sign-in reaches several accounts, so this names the one for this site.
+  "account_id": "801e486fd0cacbc7e02cd54b177da77b",
+  "name": "lds-ward",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    // The Worker picks the page and adds the security headers, so it sees every request.
+    "run_worker_first": true,
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "observability": { "enabled": true },
+  // `npx wrangler dev` uses this part. It has no SITE_STAGE when deployed by mistake without --env, so it refuses to run.
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "lds-ward-preview-photos" }],
+  "env": {
+    // Made-up data only. Never give it the real database.
+    "preview": {
+      "name": "lds-ward-preview",
+      "vars": { "SITE_STAGE": "preview" },
+      "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "lds-ward-preview-photos" }]
+    }
+    // The real site is added when it moves, with its domain and jobs, so nothing can run twice before then.
+  }
+}

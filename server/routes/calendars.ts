@@ -17,6 +17,7 @@ import {
 } from '../calendars.ts'
 import { db } from '../db.ts'
 import { consent, googleMode } from '../google.ts'
+import { secureCookies } from '../host.ts'
 import { conflict, notFound, unauthorized, unavailable } from '../http.ts'
 import { limit, type Limit } from '../rate-limit.ts'
 import { leaderRoute, rawRoute } from '../route.ts'
@@ -63,7 +64,7 @@ export function registerCalendarRoutes(app: Hono) {
       sameSite: 'Lax',
       path: '/api/calendar',
       maxAge: FLOW_MINUTES * 60,
-      secure: process.env.VERCEL === '1' || process.env.NODE_ENV === 'production',
+      secure: secureCookies(),
     })
     return { url }
   })

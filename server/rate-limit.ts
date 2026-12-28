@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { eq, lt, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { db, rowsOf } from './db.ts'
+import { host } from './host.ts'
 import { tooMany } from './http.ts'
 import { rateLimits } from './schema.ts'
 
@@ -18,8 +19,8 @@ export const LOGIN_ADDRESS_LIMIT: Limit = { max: 50, minutes: 15 }
 export const NEW_WARD_LIMIT: Limit = { max: 10, minutes: 60 }
 
 export function clientAddress(c: Context) {
-  // Only Vercel's own header can be trusted. Anywhere else a caller could make it up.
-  return (process.env.VERCEL && c.req.header('x-real-ip')) || 'local'
+  const { addressHeader } = host()
+  return (addressHeader && c.req.header(addressHeader)) || 'local'
 }
 
 const keyFor = (action: string, who: string) =>

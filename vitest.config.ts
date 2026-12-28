@@ -11,6 +11,7 @@ export default defineConfig({
       BLOB_READ_WRITE_TOKEN: '',
       VERCEL: '',
       VERCEL_ENV: '',
+      SITE_STAGE: '',
       APP_URL: '',
       TWILIO_ACCOUNT_SID: '',
       TWILIO_AUTH_TOKEN: '',

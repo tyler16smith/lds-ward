@@ -1,8 +1,9 @@
 import type { TextMedia } from '../shared/contract.ts'
 import { toMobile, type TextingMode } from '../shared/texting.ts'
+import { stage } from './host.ts'
 
 const env = (name: string) => process.env[name]?.trim() || null
-const isProduction = () => process.env.VERCEL_ENV === 'production'
+const isProduction = () => stage() === 'production'
 
 /** The site's address, with no slash at the end. Never taken from a request, which could make it up. */
 export function appUrl() {

@@ -11,6 +11,8 @@
     "dev:api": "tsx watch server/dev.ts",
     "dev:web": "vite",
     "build": "tsc -b && vite build",
+    "worker": "vite build && wrangler dev --var SITE_STAGE:local",
+    "worker:preview": "npm run check && wrangler deploy --env preview",
     "build:deploy": "if [ \"$VERCEL_ENV\" = production ]; then npm run check && npm run db:migrate -- --hosted; else npm run build; fi",
     "preview": "vite preview",
     "lint": "oxlint --deny-warnings",
@@ -60,7 +62,8 @@
     "tsx": "^4.23.16",
     "typescript": "~7.1.2",
     "vite": "^8.4.5",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
   },
   "engines": {
     "node": "24.x"

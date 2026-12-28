@@ -19,3 +19,6 @@ public/temple.webp
 # Notes that shouldn't be public. Git doesn't back these up.
 private-notes
 .vercel
+# Cloudflare's local files, which can include settings from .env.
+.wrangler
+.dev.vars*

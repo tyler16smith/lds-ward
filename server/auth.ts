@@ -5,6 +5,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { nanoid } from 'nanoid'
 import type { SessionUser } from '../shared/contract.ts'
 import { db } from './db.ts'
+import { secureCookies } from './host.ts'
 import { only } from './http.ts'
 import { portalUsers, sessions, wards } from './schema.ts'
 import { inWard, type Ward } from './ward.ts'
@@ -12,7 +13,8 @@ import { inWard, type Ward } from './ward.ts'
 const COOKIE = 'ward_session'
 const SESSION_MS = 14 * 24 * 60 * 60 * 1000
 // Compared when the email is unknown, so the reply takes as long as a wrong password.
-const NO_USER_HASH = bcrypt.hashSync(nanoid(), 10)
+// It's the hash of something random that was never kept, and matching it still signs nobody in.
+const NO_USER_HASH = '$2b$10$4ObExpu2nlWPwKkmuzmJOeUG7bQjZDf9KWAUhdVMRj2aCeJbor93q'
 
 /** Saved in place of a password's hash. No password matches it. */
 const NO_PASSWORD = '!'
@@ -68,7 +70,7 @@ export async function startSession(c: Context, userId: number, ownerEmail: strin
     sameSite: 'Lax',
     path: '/',
     expires: expiresAt,
-    secure: process.env.VERCEL === '1' || process.env.NODE_ENV === 'production',
+    secure: secureCookies(),
   })
 }
 

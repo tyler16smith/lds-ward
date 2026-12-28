@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { CALENDAR_NAME, ON_CALENDAR, type GoogleMode } from '../shared/calendars.ts'
 import { WARD_TIME_ZONE } from '../shared/time.ts'
+import { stage } from './host.ts'
 import { canSeal } from './seal.ts'
 import { appUrl } from './twilio.ts'
 
@@ -26,9 +27,8 @@ function keys() {
 
 /** A preview deployment may have a copy of the live database, so it never touches a leader's real calendar. */
 export function googleMode(): GoogleMode {
-  const deployed = env('VERCEL_ENV')
-  if (deployed === 'production') return keys() ? 'on' : 'off'
-  return keys() && !deployed ? 'on' : 'simulated'
+  if (stage() === 'production') return keys() ? 'on' : 'off'
+  return keys() && stage() === 'local' ? 'on' : 'simulated'
 }
 
 export type Tokens = { access: string; refresh: string; expiresAt: number }

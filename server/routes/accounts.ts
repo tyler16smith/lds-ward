@@ -21,6 +21,7 @@ import { after } from '../after.ts'
 import { disconnectGoogle, pushAppointments } from '../calendars.ts'
 import { db } from '../db.ts'
 import { finishSignIn, googleMode, signInPage } from '../google.ts'
+import { secureCookies } from '../host.ts'
 import { badRequest, changes, conflict, only, unauthorized, unavailable } from '../http.ts'
 import { addWard, semesterOf, welcomeLetter } from '../new-ward.ts'
 import { clearLimit, clientAddress, limit, LOGIN_ADDRESS_LIMIT, LOGIN_LIMIT, NEW_WARD_LIMIT, purgeLimits } from '../rate-limit.ts'
@@ -123,7 +124,7 @@ export function registerAccountRoutes(app: Hono) {
       sameSite: 'Lax',
       path: FLOW_PATH,
       maxAge: FLOW_MINUTES * 60,
-      secure: process.env.VERCEL === '1' || process.env.NODE_ENV === 'production',
+      secure: secureCookies(),
     })
     return c.redirect(url)
   })
