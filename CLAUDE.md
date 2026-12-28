@@ -83,7 +83,7 @@ Public ward sites and leader portals, one per ward, at addresses like `/provo-ys
 - Neon's HTTP driver has no transactions. When several writes must succeed together, use one SQL statement (see saving hours in `server/routes/schedules.ts`).
 - Never edit a migration that has been applied. Read generated SQL before running it, especially for drops and type changes.
 - Local work uses its own Neon project, `lds-ward-local`, with made-up people. `LOCAL_DATABASE_HOST` in `.env` is what lets scripts change it. Never set it to the real host, and never copy real data there.
-- Deploying migrates the real database: `vercel-build` in `package.json` runs `check`, then `db:migrate`, only for production. Don't migrate it by hand.
+- Deploying migrates the real database: `build:deploy` in `package.json` runs `check`, then `db:migrate`, only for production. Never name a script `vercel-build`: Vercel runs that again for the API. Don't migrate it by hand.
 - The old code runs on the new database for a minute, so every migration must work with both. Add a column in one deploy, and drop or rename the old one in a later deploy. Try one that changes existing rows on a Neon branch of the real database first.
 
 ## Interface
@@ -103,6 +103,7 @@ Public ward sites and leader portals, one per ward, at addresses like `/provo-ys
 - `/design` on the dev server shows every shared component. Add new ones there.
 - `src/lib/nav.ts` holds the member and leader menus. A new page goes there, or in another item's `also`.
 - Adding or editing anything opens a side panel, never a form in the page. Use `add` on the portal's `Section`, `edit` on `ListItem`, `PanelCard` for a card that looks like a `LinkCard`, or `PanelButton` anywhere else, with a `Form` inside. The form puts Cancel and its save button in a bar fixed to the bottom, closes the panel once it saves, and asks before discarding changes. Lay fields out in one column. Only a page that is nothing but a form, like the survey, shows it on the page.
+- Dialogs open with `useDialog()` inside a `DialogLayer`, never `showModal()` directly, so they stay inside the demo's phone (`DialogHostContext`) and cover the window everywhere else.
 - `SidePanel` also shows details, like a day on the calendar. Anything that opens a layer of its own inside one needs `useDropdownContainer()`, or it ends up behind the panel.
 - Every photo and video is a `MediaButton`, never a raw `<img>` or `<video>`, so clicking it opens the `Lightbox`. Pass the ones beside it as `items`, so people can go between them. Icons and logos are the exception.
 - `/calendar` and `/portal/calendar` are the same `Calendar` component, which works like Google Calendar. The public one leaves out `onDraw` and `onMove`, so it's only for looking. On phones the ward's bar is left out (`hideWardBar`), the toolbar is one row of icons (`phoneIconClass`), the title opens a month, and swiping changes the days. The views are in `src/components/calendar/`, drawing and dragging in `src/lib/useCalendarDrag.ts`, and the time math in `src/lib/calendarGrid.ts`. A finger has to hold before it drags, so swiping still scrolls.
