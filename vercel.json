@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
+  "buildCommand": "npm run vercel-build",
   "redirects": [
     { "source": "/calendar", "destination": "/provo-ysa-172/calendar", "permanent": false },
     { "source": "/appt", "destination": "/provo-ysa-172/appt", "permanent": false },

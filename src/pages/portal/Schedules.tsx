@@ -20,7 +20,7 @@ import {
 } from '../../components/ui'
 import { Select } from '../../components/ui/dropdowns'
 import { api, type Response } from '../../lib/api'
-import { formatDate, formatInstant, formatTime } from '../../lib/dates'
+import { DAYS, formatDate, formatInstant, formatTime } from '../../lib/dates'
 import { read } from '../../lib/forms'
 import { useApi } from '../../lib/useApi'
 import Section from './Section'
@@ -30,7 +30,6 @@ type Leader = Data['leaders'][number]
 type AppointmentType = Data['types'][number]
 type Done = { onDone: () => void }
 
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const span = (s: { starts: string | null; ends: string | null }) => `${formatTime(s.starts)} to ${formatTime(s.ends)}`
 
 function summary({ hours, breakMinutes }: Leader) {

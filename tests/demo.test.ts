@@ -26,11 +26,11 @@ function start() {
     return id
   }
   const token = () => /\/b\/(\w+)/.exec(ward.state().texts.findLast((t) => t.body.includes('/b/'))!.body)![1]
-  async function book(textsOk: boolean) {
+  async function book() {
     const { times } = await call('GET /api/appointments/slots', { query: { type: DEMO_TYPE } })
     // Far enough away for a reminder the day before.
     const { startsAt } = times[30]
-    return call('POST /api/invite/:token', { token: token(), body: { leaderId: null, startsAt, notes: null, textsOk } })
+    return call('POST /api/invite/:token', { token: token(), body: { leaderId: null, startsAt, notes: null } })
   }
   return { ward, call, people, send, token, book }
 }
@@ -47,7 +47,7 @@ it('goes from a list to a booking, a reminder and a second list', async () => {
   await call('GET /api/invite/:token', { token: token() })
   expect(ward.state().step).toBe('book')
 
-  await book(true)
+  await book()
   expect(ward.state()).toMatchObject({ step: 'booked', reminder: 'day' })
   await vi.advanceTimersByTimeAsync(2000)
   expect(ward.state().texts.at(-1)!.body).toMatch(/^You're set with /)
@@ -81,20 +81,11 @@ it('never texts someone who can’t be texted', async () => {
   for (const { id } of blocked) expect(recipients.map((r) => r.memberId)).not.toContain(id)
 })
 
-it('sends no confirmation or reminder unless they check the box', async () => {
-  const { ward, people, send, book } = start()
-  await send((await people()).people.map((p) => p.id))
-  expect((await book(false)).texted).toBe(false)
-  await vi.advanceTimersByTimeAsync(2000)
-  expect(ward.state().texts).toHaveLength(1)
-  expect(ward.state().reminder).toBeNull()
-})
-
 it('moves and cancels, and won’t book a time twice', async () => {
   const { ward, call, people, send, book } = start()
   await send((await people()).people.map((p) => p.id))
-  const { manageToken: token, startsAt } = await book(true)
-  await expect(book(true)).rejects.toMatchObject({ status: 409 })
+  const { manageToken: token, startsAt } = await book()
+  await expect(book()).rejects.toMatchObject({ status: 409 })
   const { times } = await call('GET /api/appointments/slots', { query: { type: DEMO_TYPE } })
   const next = times.find((t) => t.startsAt > startsAt)!
   await call('PUT /api/appointments/manage/:token', { token, body: { leaderId: null, startsAt: next.startsAt } })
@@ -107,4 +98,17 @@ it('moves and cancels, and won’t book a time twice', async () => {
 it('answers nothing else, instead of asking the real server', async () => {
   const { call } = start()
   await expect(call('GET /api/wards', {} as Request<'GET /api/wards'>)).rejects.toMatchObject({ status: 404 })
+})
+
+it('repeats on the date chosen, and can change it', async () => {
+  const { call } = start()
+  const repeat = { months: 3 as const, week: null, nextOn: '2027-04-15', audience: 'Everyone', who: 'all', changed: [], notBooked: null, withinDays: 0 }
+  await call('POST /api/portal/outreach', {
+    body: { requestKey: crypto.randomUUID(), body, typeId: 1, audience: 'Everyone', memberIds: [1], repeat },
+  })
+  const saved = async () => (await call('GET /api/portal/outreach', {} as Request<'GET /api/portal/outreach'>)).repeats[0]
+  const { id, nextOn, afterNext } = await saved()
+  expect([nextOn, afterNext]).toEqual(['2027-04-15', '2027-07-15'])
+  await call('PUT /api/portal/outreach/repeats/:id', { id, body: { ...repeat, body, typeId: 1, months: 1, week: 1, nextOn: '2027-05-02', was: nextOn } })
+  expect(await saved()).toMatchObject({ months: 1, week: 1, nextOn: '2027-05-02', afterNext: '2027-06-06' })
 })

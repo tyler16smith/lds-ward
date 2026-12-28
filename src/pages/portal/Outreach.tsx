@@ -11,16 +11,21 @@ import {
   isChosen,
   LIST_HOURS,
   measure,
+  nextRepeat,
   noAnswer,
   plainPunctuation,
   previewFor,
   REPEAT_MONTHS,
+  repeatStart,
   retriesSince,
   sameName,
   SKIP_REASONS,
   templateFor,
   unknownBlanks,
+  upcomingInMonth,
+  weekOf,
   wentOut,
+  whyNotNextOn,
 } from '../../../shared/outreach.ts'
 import { presidencyOf, type Role } from '../../../shared/permissions.ts'
 import {
@@ -32,7 +37,7 @@ import {
   type NoTextReason,
   type TextingMode,
 } from '../../../shared/texting.ts'
-import { addDays, addMonths, daysBetween, wardInstant, wardToday } from '../../../shared/time.ts'
+import { addDays, addMonths, daysBetween, wardInstant, wardToday, weekday } from '../../../shared/time.ts'
 import {
   ActionButton,
   Badge,
@@ -55,7 +60,7 @@ import {
 } from '../../components/ui'
 import { Combobox, Select } from '../../components/ui/dropdowns'
 import { api, type Response } from '../../lib/api'
-import { formatDate, formatInstant } from '../../lib/dates'
+import { DAYS, formatDate, formatInstant } from '../../lib/dates'
 import { pretend } from '../../lib/pretend'
 import { useAction } from '../../lib/useAction'
 import { useApi } from '../../lib/useApi'
@@ -64,6 +69,7 @@ import { useLive } from '../../lib/useLive'
 type Directory = Response<'GET /api/portal/outreach/people'>
 type Person = Directory['people'][number]
 type Results = Response<'GET /api/portal/outreach/:id'>
+type Editing = Response<'GET /api/portal/outreach/repeats/:id'>['repeat']
 type Recipient = Results['recipients'][number]
 
 const people = (count: number) => (count === 1 ? '1 person' : `${count} people`)
@@ -71,6 +77,7 @@ const names = (list: { name: string }[]) => list.map((p) => p.name).join(', ')
 const every = (months: number) => (months === 1 ? 'every month' : months === 12 ? 'every year' : `every ${months} months`)
 const sentence = (text: string) => text[0].toUpperCase() + text.slice(1)
 const longDate = (iso: string) => formatDate(iso, { weekday: undefined, year: 'numeric' })
+const dayAndDate = (iso: string) => formatDate(iso, { year: 'numeric' })
 const typeOr = (typeName: string | null) => typeName ?? 'Message'
 
 const modeNote: Record<TextingMode, string | null> = {
@@ -142,15 +149,108 @@ function NoTimesWarning({ slug, fix = 'Add hours under Schedules before you send
   return <Notice tone="error">Nobody has open times for this right now. {fix}</Notice>
 }
 
+/** As wide as one column of the two under Who. */
+const halfWidth = 'sm:w-[calc(50%-0.5rem)]'
+
+/** The menus' values. `day` is kept apart from the date, so it's still there while a new date is being typed. */
+type When = { months: string; day: string; week: number | null; nextOn: string }
+
+const WEEKS = ['first', 'second', 'third', 'fourth', 'last']
+const rhythm = ({ months, week, nextOn }: { months: number; week: number | null; nextOn: string }) =>
+  every(months) + (week && nextOn ? ` on the ${WEEKS[week - 1]} ${DAYS[weekday(nextOn)]}` : '')
+
+/** How often a list goes out, on which day, and the next date. Changing the day or the date moves the other to match. */
+function RepeatFields({
+  value,
+  onChange,
+  from,
+  today,
+  isNew = false,
+}: {
+  value: When
+  onChange: (value: When) => void
+  /** What later dates are counted from now. */
+  from: string
+  today: string
+  /** Adds Never, and suggests a date until someone chooses one. */
+  isNew?: boolean
+}) {
+  const { months, day, week, nextOn } = value
+  const [hasPicked, setHasPicked] = useState(!isNew)
+  const count = Number(months)
+  const later =
+    months !== '' && !whyNotNextOn(nextOn, week, today) && nextRepeat(repeatStart(from, count, week, nextOn), count, week, nextOn)
+  const base = nextOn || addDays(today, 1)
+  const onWeek = (day: string, week: number, near = base) =>
+    onChange({ ...value, day, week, nextOn: upcomingInMonth(near, Number(day), week, today) })
+  return (
+    <>
+      <Select
+        label="Repeat"
+        value={months}
+        options={[...(isNew ? [{ value: '', label: 'Never' }] : []), ...REPEAT_MONTHS.map((m) => ({ value: m, label: sentence(every(m)) }))]}
+        onChange={(months) => {
+          if (hasPicked || !months) return onChange({ ...value, months })
+          const suggested = addMonths(today, Number(months))
+          onChange({ ...value, months, nextOn: week ? upcomingInMonth(suggested, Number(day), week, today) : suggested })
+        }}
+      />
+      {months && (
+        <>
+          <Select
+            label="On"
+            value={week ? day : ''}
+            options={[{ value: '', label: 'The same date' }, ...DAYS.map((label, i) => ({ value: i, label }))]}
+            onChange={(day) => (day ? onWeek(day, week ?? weekOf(base)) : onChange({ ...value, week: null }))}
+          />
+          {week && (
+            <Select
+              label="Which one in the month"
+              value={String(week)}
+              options={WEEKS.map((name, i) => ({ value: i + 1, label: `${sentence(name)} ${DAYS[Number(day)]}` }))}
+              onChange={(week) => onWeek(day, Number(week))}
+            />
+          )}
+          <TextField
+            label="Next one on"
+            type="date"
+            min={addDays(today, 1)}
+            max={addMonths(today, 24)}
+            value={nextOn}
+            onChange={(e) => {
+              const nextOn = e.target.value
+              setHasPicked(true)
+              onChange(nextOn && week ? { ...value, nextOn, day: String(weekday(nextOn)), week: weekOf(nextOn, week) } : { ...value, nextOn })
+            }}
+            hint={later ? `The one after that is ${dayAndDate(later)}.` : undefined}
+            required
+          />
+        </>
+      )}
+    </>
+  )
+}
+
+/** The menus as they were saved. One that's overdue can't keep its date. */
+function whenOf({ months, week, nextOn }: Editing, today: string): When {
+  const day = weekday(nextOn)
+  const soonest = week ? upcomingInMonth(today, day, week, today) : addDays(today, 1)
+  return { months: String(months), day: String(day), week, nextOn: nextOn > today ? nextOn : soonest }
+}
+
+/** Writes a new list, or changes one that repeats. */
 function Compose({
   directory,
   draft,
+  editing,
   userName,
   role,
   onSaved,
 }: {
   directory: Directory
   draft: Draft
+  /** The repeating list being changed. Nobody is texted by saving it. */
+  editing?: Editing
   userName: string
   role: Role
   onSaved: (id: number) => void
@@ -159,8 +259,8 @@ function Compose({
   const [who, setWho] = useState(draft.who)
   // The people whose box was changed: added when picking names, left out otherwise.
   const [changed, setChanged] = useState(() => new Set(draft.picked))
-  const [notBooked, setNotBooked] = useState('')
-  const [since, setSince] = useState(() => addDays(wardToday(), -180))
+  const [notBooked, setNotBooked] = useState(String(editing?.rule.notBooked ?? ''))
+  const [since, setSince] = useState(() => addDays(wardToday(), -(editing?.rule.notBooked ? editing.rule.withinDays : 180)))
   const [search, setSearch] = useState('')
   const [body, setBody] = useState(draft.body)
   const [typeId, setTypeId] = useState(draft.typeId)
@@ -171,12 +271,15 @@ function Compose({
     return me ? String(me.id) : ''
   })
   const [tested, setTested] = useState(false)
-  const [repeat, setRepeat] = useState('')
+  const [repeat, setRepeat] = useState<When>(() =>
+    editing ? whenOf(editing, wardToday(pretend?.now())) : { months: '', day: '', week: null, nextOn: '' },
+  )
   const box = useRef<HTMLTextAreaElement>(null)
   const lastTry = useRef({ content: '', key: '' })
 
   // Who
-  const presidency = presidencyOf(role)
+  // The bishopric can change a presidency's list, and it still goes to that presidency's members.
+  const presidency = editing ? editing.organization : presidencyOf(role)
   const whoOptions = [
     // A presidency only gets its own members, so there's nobody to choose between.
     ...(presidency
@@ -238,15 +341,17 @@ function Compose({
   }
 
   // Repeat
-  const months = REPEAT_MONTHS.find((m) => String(m) === repeat)
+  const months = REPEAT_MONTHS.find((m) => String(m) === repeat.months)
   // A date would fall behind, so each time looks back the same number of days.
   const withinDays = narrowBy && since ? Math.max(0, daysBetween(since, wardToday())) : 0
   const lookBack = narrowBy && since && `no ${narrowBy.name} in the last ${withinDays} days`
-  const nextOn = months && longDate(addMonths(wardToday(), months))
+  const today = wardToday(pretend?.now())
+  const { week, nextOn } = repeat
+  const dateProblem = months ? whyNotNextOn(nextOn, week, today) : null
   const repeatHint = months
-    ? `Next on ${nextOn}, around noon, to ${who === 'picked' ? 'the same people' : 'whoever is in this group by then'}${lookBack ? ` with ${lookBack}` : ''}. ${
+    ? `It goes out by itself around noon, to ${who === 'picked' ? 'the same people' : 'whoever is in this group by then'}${lookBack ? ` with ${lookBack}` : ''}. ${
         type ? 'It leaves out anyone who already has one of these coming up. ' : ''
-      }You can skip or stop it from the list page.`
+      }${editing ? 'Saving doesn’t text anyone.' : 'You can change, skip or stop it from the list page.'}`
     : undefined
 
   // Send
@@ -258,18 +363,32 @@ function Compose({
       : linked && !type
         ? 'Choose what the booking link is for.'
         : null
-  const problem =
-    (mode === 'off' && modeNote.off) || (chosen.length === 0 && 'Choose at least one person.') || messageProblem || (!canSendList(pretend?.now()) && LIST_HOURS)
+  const problem = editing
+    ? (who === 'picked' && changed.size === 0 && 'Choose at least one person.') || messageProblem || dateProblem
+    : (mode === 'off' && modeNote.off) || (chosen.length === 0 && 'Choose at least one person.') || messageProblem || dateProblem || (!canSendList(pretend?.now()) && LIST_HOURS)
+
+  const settings = months && {
+    ...{ months, week, nextOn, who, withinDays },
+    changed: [...changed],
+    notBooked: narrowBy && since ? narrowBy.id : null,
+    audience: describe(lookBack),
+  }
 
   async function save() {
+    if (editing) {
+      if (!settings) return
+      await api('PUT /api/portal/outreach/repeats/:id', {
+        id: editing.id,
+        body: { body: body.trim(), typeId: type?.id ?? null, ...settings, was: editing.nextOn },
+      })
+      return onSaved(editing.id)
+    }
     const content = {
       body: body.trim(),
       typeId: type?.id ?? null,
       audience,
       memberIds: chosen.map((p) => p.id),
-      repeat: months
-        ? { months, who, changed: [...changed], notBooked: narrowBy && since ? narrowBy.id : null, withinDays, audience: describe(lookBack) }
-        : null,
+      repeat: settings || null,
     }
     // Trying the same thing again reuses the key, so a lost answer can't make a second list.
     const text = JSON.stringify(content)
@@ -311,7 +430,7 @@ function Compose({
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-lg" role="status">
-              {people(chosen.length)} will get a text
+              {people(chosen.length)} {editing ? (chosen.length === 1 ? 'fits this right now' : 'fit this right now') : 'will get a text'}
             </h3>
             {changed.size > 0 && (
               <Button variant="ghost" onClick={() => setChanged(new Set())}>
@@ -363,6 +482,7 @@ function Compose({
         {types.length > 0 && (
           <div>
             <Select
+              className={halfWidth}
               label="Template"
               value={template ? String(template.id) : ''}
               options={[{ value: '', label: 'My own message' }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
@@ -406,6 +526,7 @@ function Compose({
         </div>
         {linked && (
           <Select
+            className={halfWidth}
             label="The booking link is for"
             value={typeId}
             options={[{ value: '', label: 'Choose one' }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
@@ -446,7 +567,7 @@ function Compose({
       </Card>
 
       <Card className="grid gap-4">
-        <h2 className="text-2xl">Send</h2>
+        <h2 className="text-2xl">{editing ? 'Repeat' : 'Send'}</h2>
         <div className="flex flex-wrap items-end gap-3">
           <Combobox
             label="Test it on yourself first"
@@ -484,41 +605,49 @@ function Compose({
             Your name is here if you’re under Members and agreed to texts. The test has the ordinary booking link.
           </p>
         </div>
-        <Select
-          label="Repeat"
-          className="border-t border-edge pt-4"
-          value={repeat}
-          options={[{ value: '', label: 'Never' }, ...REPEAT_MONTHS.map((m) => ({ value: m, label: sentence(every(m)) }))]}
-          onChange={setRepeat}
-          hint={repeatHint}
-        />
+        <div className="grid gap-4 border-t border-edge pt-4 sm:grid-cols-2">
+          <RepeatFields value={repeat} onChange={setRepeat} from={editing?.startsOn ?? today} today={today} isNew={!editing} />
+          {repeatHint && <p className="text-sm text-muted sm:col-span-2">{repeatHint}</p>}
+        </div>
         <div className="flex flex-wrap items-center gap-3 border-t border-edge pt-4">
-          <ConfirmButton
-            variant="primary"
-            label={`Text ${people(chosen.length)}`}
-            title={`Text ${people(chosen.length)} now${months ? `, and again ${every(months)}` : ''}?`}
-            detail={`Each person gets their own text, and replies come to Messages. Texts can’t be taken back.${
-              months ? ` The next one goes out by itself on ${nextOn}.` : ''
-            }`}
-            confirmLabel="Send now"
-            cancelLabel="Not yet"
-            disabled={Boolean(problem)}
-            onConfirm={save}
-          />
-          {problem && <p className="text-sm text-muted">{problem}</p>}
+          {editing ? (
+            <ActionButton
+              variant="primary"
+              onAction={async () => {
+                if (problem) throw new Error(problem)
+                await save()
+              }}
+            >
+              Save changes
+            </ActionButton>
+          ) : (
+            <ConfirmButton
+              variant="primary"
+              label={`Text ${people(chosen.length)}`}
+              title={`Text ${people(chosen.length)} now${months ? `, and again ${rhythm({ months, week, nextOn })}` : ''}?`}
+              detail={`Each person gets their own text, and replies come to Messages. Texts can’t be taken back.${
+                months ? ` The next one goes out by itself on ${dayAndDate(nextOn)}.` : ''
+              }`}
+              confirmLabel="Send now"
+              cancelLabel="Not yet"
+              disabled={Boolean(problem)}
+              onConfirm={save}
+            />
+          )}
+          {problem && !editing && <p className="text-sm text-muted">{problem}</p>}
         </div>
       </Card>
     </div>
   )
 }
 
-function ComposeSkeleton() {
+function ComposeSkeleton({ last = 'Send' }: { last?: string }) {
   return (
     <div className="grid gap-6">
       {[
         { title: 'Who', height: 'h-80' },
         { title: 'Message', height: 'h-120' },
-        { title: 'Send', height: 'h-60' },
+        { title: last, height: 'h-60' },
       ].map(({ title, height }) => (
         <Card key={title} className="grid gap-4">
           <h2 className="text-2xl">{title}</h2>
@@ -554,6 +683,26 @@ function NewList({
     <Page title="Text a list" back={back} intro="Each person gets their own text from the ward’s number. Nobody sees who else got one.">
       <Load request={directory} skeleton={<ComposeSkeleton />}>
         {(data) => <Compose directory={data} draft={firstDraft(role, data, type)} userName={userName} role={role} onSaved={onSaved} />}
+      </Load>
+    </Page>
+  )
+}
+
+function EditRepeat({ id, userName, role, onSaved }: { id: number; userName: string; role: Role; onSaved: () => void }) {
+  const request = useApi('GET /api/portal/outreach/repeats/:id', { id })
+  return (
+    <Page title="Edit repeating text" back={back} intro="Changes start with the next one. Lists it already sent stay as they were.">
+      <Load request={request} skeleton={<ComposeSkeleton last="Repeat" />}>
+        {({ repeat, directory }) => (
+          <Compose
+            directory={directory}
+            draft={{ who: repeat.rule.who, picked: repeat.rule.changed, body: repeat.body, typeId: String(repeat.typeId ?? '') }}
+            editing={repeat}
+            userName={userName}
+            role={role}
+            onSaved={onSaved}
+          />
+        )}
       </Load>
     </Page>
   )
@@ -808,7 +957,7 @@ type Repeat = Response<'GET /api/portal/outreach'>['repeats'][number]
 
 /** Lists that will go out by themselves, with what's next. */
 function Repeats({ repeats, reload }: { repeats: Repeat[]; reload: () => void }) {
-  const today = wardToday()
+  const today = wardToday(pretend?.now())
   return (
     <section className="grid gap-3">
       <h2 className="text-2xl">Repeating</h2>
@@ -816,11 +965,11 @@ function Repeats({ repeats, reload }: { repeats: Repeat[]; reload: () => void })
         {repeats.map((r) => (
           <ListItem
             key={r.id}
-            title={`${typeOr(r.typeName)}, ${every(r.months)}`}
+            title={`${typeOr(r.typeName)}, ${rhythm(r)}`}
             detail={
               <>
                 <span className="block">
-                  {r.nextOn < today ? `Was due ${longDate(r.nextOn)}. We try each day around noon` : `Next on ${longDate(r.nextOn)}, around noon`}
+                  {r.nextOn < today ? `Was due ${dayAndDate(r.nextOn)}. We try each day around noon` : `Next on ${dayAndDate(r.nextOn)}, around noon`}
                 </span>
                 <span className="block">
                   {r.audience}. {r.people === 0 ? 'Nobody fits this right now' : `${people(r.people)} right now`}. Set up by {r.authorName ?? 'a former leader'}
@@ -829,11 +978,14 @@ function Repeats({ repeats, reload }: { repeats: Repeat[]; reload: () => void })
             }
             actions={
               <>
+                <ButtonLink variant="secondary" to={`/portal/outreach?repeat=${r.id}`}>
+                  Edit
+                </ButtonLink>
                 <ConfirmButton
                   label="Skip next"
-                  variant="secondary"
-                  title={`Skip ${longDate(r.nextOn)}?`}
-                  detail={`Nobody is texted then. It goes out again on ${longDate(r.afterNext)}.`}
+                  variant="ghost"
+                  title={`Skip ${dayAndDate(r.nextOn)}?`}
+                  detail={`Nobody is texted then. It goes out again on ${dayAndDate(r.afterNext)}.`}
                   confirmLabel="Skip it"
                   cancelLabel="Go back"
                   onConfirm={async () => {
@@ -843,7 +995,7 @@ function Repeats({ repeats, reload }: { repeats: Repeat[]; reload: () => void })
                 />
                 <ConfirmButton
                   label="Stop"
-                  title={`Stop texting “${r.audience}” ${every(r.months)}?`}
+                  title={`Stop texting “${r.audience}” ${rhythm(r)}?`}
                   detail="It won’t go out again. The lists it already sent stay here."
                   confirmLabel="Stop repeating"
                   cancelLabel="Keep it"
@@ -930,6 +1082,7 @@ export default function Outreach({ userName, role }: { userName: string; role: R
   const [justSaved, setJustSaved] = useState<number | null>(null)
   const listId = Number(params.get('list')) || null
   const againId = Number(params.get('again')) || null
+  const repeatId = Number(params.get('repeat')) || null
   const open = (id: number) => {
     setJustSaved(id)
     // Replaced, so Back doesn't return to a message that already went.
@@ -937,6 +1090,9 @@ export default function Outreach({ userName, role }: { userName: string; role: R
   }
   if (listId) return <OneList key={listId} id={listId} startNow={listId === justSaved} onStarted={() => setJustSaved(null)} />
   if (againId) return <TextAgain key={againId} id={againId} userName={userName} role={role} onSaved={open} />
+  if (repeatId) {
+    return <EditRepeat key={repeatId} id={repeatId} userName={userName} role={role} onSaved={() => setParams({}, { replace: true })} />
+  }
   if (params.get('new')) return <NewList type={params.get('type')} userName={userName} role={role} onSaved={open} />
   return <AllLists />
 }

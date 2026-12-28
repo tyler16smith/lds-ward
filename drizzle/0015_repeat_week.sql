@@ -1,0 +1,1 @@
+ALTER TABLE "outreach_repeats" ADD COLUMN "week" integer;

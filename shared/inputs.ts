@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AREAS } from './callings.ts'
 import { MAX_IMPORT } from './memberImport.ts'
-import { BOOKING_LINK, FIRST_NAME, hasBookingLink, REPEAT_MONTHS, unknownBlanks } from './outreach.ts'
+import { BOOKING_LINK, FIRST_NAME, hasBookingLink, LAST_WEEK, REPEAT_MONTHS, unknownBlanks } from './outreach.ts'
 import { ROLES } from './permissions.ts'
 import { GENDERS, MAX_TEXT, NEEDS_MOBILE, ORGANIZATIONS, toMobile } from './texting.ts'
 import { isWardSlug } from './wards.ts'
@@ -66,7 +66,6 @@ export const manageInput = z.object(chosenTime)
 export const inviteInput = z.object({
   ...chosenTime,
   notes: optional('Notes', 2000),
-  textsOk: z.boolean().optional(),
 })
 
 /** Checking the box needs a number we can text. */
@@ -252,6 +251,21 @@ const NEEDS_TYPE = 'Choose what the booking link is for.'
 
 export const listTestInput = z.object({ ...listMessage, memberId: id('Who gets the test') }).refine(linkHasType, NEEDS_TYPE)
 
+const repeatSettings = {
+  months: z.literal(REPEAT_MONTHS, { error: 'Choose how often to repeat it.' }),
+  /** Later ones are counted from here. */
+  nextOn: date,
+  /** Repeats on the first (1) to last (5) of the date's weekday in the month. Null is the same day of the month. */
+  week: z.number().int().min(1).max(LAST_WEEK).nullable(),
+  audience: required('Who it’s for', 500),
+  who: z.union([z.enum(['all', 'picked', ...GENDERS, ...ORGANIZATIONS]), z.string().regex(/^group:\d{1,9}$/)], {
+    error: 'Choose who to text.',
+  }),
+  changed: z.array(id('A member')).max(1000, 'That’s too many people for one list.'),
+  notBooked: id('An appointment type').nullable(),
+  withinDays: z.number().int().min(0).max(3650, 'Choose a date in the last ten years.'),
+}
+
 export const listInput = z
   .object({
     ...listMessage,
@@ -262,23 +276,18 @@ export const listInput = z
       .min(1, 'Choose who to text.')
       .max(1000, 'That’s too many people for one list.'),
     /** Sends it again every few months, to whoever this rule fits by then. */
-    repeat: z
-      .object({
-        months: z.literal(REPEAT_MONTHS, { error: 'Choose how often to repeat it.' }),
-        audience: required('Who it’s for', 500),
-        who: z.union([z.enum(['all', 'picked', ...GENDERS, ...ORGANIZATIONS]), z.string().regex(/^group:\d{1,9}$/)], {
-          error: 'Choose who to text.',
-        }),
-        changed: z.array(id('A member')).max(1000, 'That’s too many people for one list.'),
-        notBooked: id('An appointment type').nullable(),
-        withinDays: z.number().int().min(0).max(3650, 'Choose a date in the last ten years.'),
-      })
-      .nullish(),
+    repeat: z.object(repeatSettings).nullish(),
   })
   .refine(linkHasType, NEEDS_TYPE)
 
 /** The date being skipped, so pressing Skip twice doesn't skip two. */
 export const skipInput = z.object({ nextOn: date })
+
+/** `was` is the next date the page showed, so a change can't undo one that just went out. */
+export const repeatInput = z
+  .object({ ...listMessage, ...repeatSettings, was: date })
+  .refine(linkHasType, NEEDS_TYPE)
+  .refine((repeat) => repeat.who !== 'picked' || repeat.changed.length > 0, 'Choose who to text.')
 
 export const readInput = z.object({ lastMessageId: id('The last message') })
 

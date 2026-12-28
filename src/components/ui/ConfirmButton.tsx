@@ -4,6 +4,13 @@ import { Button } from './Button'
 import { Checkbox } from './Field'
 import { Notice } from './Notice'
 
+// Fades in and out with its backdrop. transition-discrete keeps the closed dialog on screen until it has faded, and it
+// ignores clicks meanwhile, so a second click can't confirm twice.
+const fade =
+  'opacity-0 transition-[opacity,display,overlay] transition-discrete duration-200 ease-out open:opacity-100 starting:open:opacity-0 not-open:pointer-events-none motion-reduce:transition-none'
+const fadeBackdrop =
+  'backdrop:bg-ink/0 backdrop:transition-[background-color,display,overlay] backdrop:transition-discrete backdrop:duration-200 backdrop:ease-out open:backdrop:bg-ink/50 starting:open:backdrop:bg-ink/0 motion-reduce:backdrop:transition-none'
+
 /** For anything that can't be undone, like deleting, or texting a list. Asks first, and stays open if it fails. */
 export function ConfirmButton({
   label,
@@ -22,8 +29,8 @@ export function ConfirmButton({
   detail?: string
   confirmLabel?: string
   cancelLabel?: string
-  /** Use "primary" or "secondary" for something that isn't deleting. */
-  variant?: 'ghostDanger' | 'danger' | 'primary' | 'secondary'
+  /** Use "primary", "secondary" or "ghost" for something that isn't deleting. */
+  variant?: 'ghostDanger' | 'danger' | 'primary' | 'secondary' | 'ghost'
   disabled?: boolean
   /** A checkbox to go with it, like "Text them about this". Starts checked, and onConfirm gets the answer. */
   option?: string
@@ -46,7 +53,7 @@ export function ConfirmButton({
       <dialog
         ref={dialog}
         aria-labelledby={titleId}
-        className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-card p-6 text-left text-base font-normal text-ink shadow-xl backdrop:bg-ink/50"
+        className={`m-auto w-[min(28rem,calc(100vw-2rem))] rounded-card p-6 text-left text-base font-normal text-ink shadow-xl ${fade} ${fadeBackdrop}`}
       >
         <h2 id={titleId} className="text-2xl">
           {title}
@@ -65,7 +72,7 @@ export function ConfirmButton({
             {cancelLabel}
           </Button>
           <Button
-            variant={variant === 'primary' || variant === 'secondary' ? 'primary' : 'danger'}
+            variant={variant === 'ghostDanger' || variant === 'danger' ? 'danger' : 'primary'}
             disabled={busy}
             onClick={async () => {
               if (await run(() => onConfirm(chosen))) dialog.current?.close()

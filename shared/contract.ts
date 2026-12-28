@@ -96,7 +96,7 @@ export type OutreachSummary = Pick<Row<typeof tables.outreach>, 'id' | 'body' | 
 }
 
 /** A list that goes out again every few months. */
-export type RepeatSummary = Pick<Row<typeof tables.outreachRepeats>, 'id' | 'body' | 'audience' | 'months' | 'nextOn'> & {
+export type RepeatSummary = Pick<Row<typeof tables.outreachRepeats>, 'id' | 'body' | 'audience' | 'months' | 'week' | 'startsOn' | 'nextOn'> & {
   typeName: string | null
   typeSlug: string | null
   authorName: string | null
@@ -104,6 +104,24 @@ export type RepeatSummary = Pick<Row<typeof tables.outreachRepeats>, 'id' | 'bod
   afterNext: string
   /** How many would get it today. */
   people: number
+}
+
+/** Who can be texted, and about what. */
+export type OutreachDirectory = {
+  mode: TextingMode
+  wardName: string
+  /** The start of every booking link. The rest is `tokenLength` characters. */
+  linkStart: string
+  tokenLength: number
+  people: Person[]
+  types: Pick<AppointmentType, 'id' | 'slug' | 'name'>[]
+  groups: {
+    id: number
+    name: string
+    memberIds: number[]
+    /** People in the group we couldn't match to one member. */
+    unmatched: string[]
+  }[]
 }
 
 /** One person on a list. */
@@ -303,24 +321,7 @@ export type Api = Contract<{
       repeats: RepeatSummary[]
     }
   }
-  'GET /api/portal/outreach/people': {
-    res: {
-      mode: TextingMode
-      wardName: string
-      /** The start of every booking link. The rest is `tokenLength` characters. */
-      linkStart: string
-      tokenLength: number
-      people: Person[]
-      types: Pick<AppointmentType, 'id' | 'slug' | 'name'>[]
-      groups: {
-        id: number
-        name: string
-        memberIds: number[]
-        /** People in the group we couldn't match to one member. */
-        unmatched: string[]
-      }[]
-    }
-  }
+  'GET /api/portal/outreach/people': { res: OutreachDirectory }
   'GET /api/portal/outreach/:id': { res: OutreachSummary & { mode: TextingMode; recipients: Recipient[] } }
   // The same requestKey gives back the same list, so sending twice can't text people twice.
   'POST /api/portal/outreach': { body: Input<typeof inputs.listInput>; res: { id: number } }
@@ -335,6 +336,15 @@ export type Api = Contract<{
   }
   'POST /api/portal/outreach/:id/stop': { res: Ok }
   'POST /api/portal/outreach/repeats/:id/skip': { body: Input<typeof inputs.skipInput>; res: Ok }
+  /** Everything about it that can be changed. The directory is that of whoever it goes out for, which may not be the reader. */
+  'GET /api/portal/outreach/repeats/:id': {
+    res: {
+      repeat: Pick<Row<typeof tables.outreachRepeats>, 'id' | 'body' | 'typeId' | 'rule' | 'months' | 'week' | 'startsOn' | 'nextOn' | 'organization'>
+      directory: OutreachDirectory
+    }
+  }
+  /** Changes it from the next one on. */
+  'PUT /api/portal/outreach/repeats/:id': { body: Input<typeof inputs.repeatInput>; res: Ok }
   /** Stops repeating it. Lists it already sent stay. */
   'DELETE /api/portal/outreach/repeats/:id': { res: Ok }
 

@@ -1,5 +1,5 @@
 import { firstText, NO_TEXT_REASONS, ORGANIZATION_LABELS, type Gender, type NoTextReason, type Organization } from './texting.ts'
-import { addMonths, wardTime } from './time.ts'
+import { addDays, addMonths, wardTime, weekday } from './time.ts'
 
 /** Texting a list: who is on it, what each person's text says, and when it may go. */
 
@@ -50,7 +50,7 @@ export const isChosen = (id: number, who: string, changed: Set<number>) => chang
 
 // Repeating
 
-export const REPEAT_MONTHS = [1, 3, 6, 12] as const
+export const REPEAT_MONTHS = [1, 2, 3, 4, 6, 12] as const
 export type RepeatMonths = (typeof REPEAT_MONTHS)[number]
 
 /** Who gets a repeating list, saved as a rule because the ward changes in between. */
@@ -62,11 +62,58 @@ export type RepeatRule = {
   withinDays: number
 }
 
-/** The first date after `after` that's a whole number of repeats from the start. */
-export function nextRepeat(startsOn: string, months: number, after: string) {
+/** Which of its weekday in the month a repeating list goes out on: 1 to 4, or LAST_WEEK. */
+export const LAST_WEEK = 5
+
+/** The first (or second, or last) Sunday (0) or other weekday of a date's month. */
+function inMonth(iso: string, day: number, week: number) {
+  const first = `${iso.slice(0, 7)}-01`
+  const date = addDays(first, ((day - weekday(first) + 7) % 7) + (week - 1) * 7)
+  // Some months have only four, and then the last is the fourth.
+  return date.slice(0, 7) === iso.slice(0, 7) ? date : addDays(date, -7)
+}
+
+/** Like inMonth(), in a later month if that day isn't after today. */
+export function upcomingInMonth(iso: string, day: number, week: number, today: string) {
+  let month = iso
+  while (inMonth(month, day, week) <= today) month = addMonths(`${month.slice(0, 7)}-01`, 1)
+  return inMonth(month, day, week)
+}
+
+/** Which one of its weekday a date is. The fourth can also be the last, so it stays the last if it `was`. */
+export function weekOf(iso: string, was: number | null = null) {
+  const week = Math.ceil(Number(iso.slice(8)) / 7)
+  return was === LAST_WEEK && inMonth(iso, weekday(iso), LAST_WEEK) === iso ? LAST_WEEK : week
+}
+
+/**
+ * The first date after `after` that's a whole number of repeats from the start. With a `week`, it's that one of the
+ * start's weekday, like the first Sunday. Without, it's the same day of the month.
+ */
+export function nextRepeat(startsOn: string, months: number, week: number | null, after: string) {
+  const at = (times: number) =>
+    week === null
+      ? addMonths(startsOn, months * times)
+      : inMonth(addMonths(startsOn, months * times), weekday(startsOn), week)
   let times = 1
-  while (addMonths(startsOn, months * times) <= after) times++
-  return addMonths(startsOn, months * times)
+  while (at(times) <= after) times++
+  return at(times)
+}
+
+/**
+ * The date later ones are counted from, once someone chooses the next one. It stays `from` if the next one is a whole
+ * number of repeats after it, so the 31st stays the 31st after a shorter month.
+ */
+export const repeatStart = (from: string, months: number, week: number | null, nextOn: string) =>
+  week === null && nextRepeat(from, months, null, addDays(nextOn, -1)) === nextOn ? from : nextOn
+
+/** Why a repeating list can't go out next on this date, or null if it can. */
+export function whyNotNextOn(nextOn: string, week: number | null, today: string) {
+  if (!nextOn) return 'Choose when the next one goes out.'
+  if (nextOn <= today) return 'The next one has to be after today.'
+  if (nextOn > addMonths(today, 24)) return 'The next one has to be in the next two years.'
+  if (week !== null && inMonth(nextOn, weekday(nextOn), week) !== nextOn) return 'The next one isn’t on the day it repeats.'
+  return null
 }
 
 /** Who a repeating list goes to right now. Someone who already has the appointment coming up doesn't need the link. */
@@ -103,6 +150,7 @@ const OPENERS: Record<string, string> = {
   living_ordinance: 'the bishopric would like to meet with you.',
   endorsement: "it's time for a short visit with a member of the bishopric.",
   tithing: 'the bishopric is meeting with each member of the ward.',
+  ministering: "a ward leader would like to visit with you and hear how you're doing.",
 }
 
 /** The message to start from for an appointment type. A presidency always speaks for itself. */

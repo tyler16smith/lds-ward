@@ -1,18 +1,20 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { APPOINTMENT_TEXT_CONSENT } from '../../shared/texting.ts'
 import BookingConfirmed, { type Booked } from '../components/BookingConfirmed'
 import { StepTitle } from '../components/BookingSteps'
 import TimePicker, { TimePickerSkeleton } from '../components/TimePicker'
-import { ButtonLink, Checkbox, Form, Load, Notice, Page, Skeleton, TextArea } from '../components/ui'
+import { ButtonLink, Form, Load, Notice, Page, Skeleton, TextArea } from '../components/ui'
 import { api, ApiError, type Response } from '../lib/api'
 import { formatInstant } from '../lib/dates'
 import { read } from '../lib/forms'
-import { nextStep, type Choose } from '../lib/timeChoice'
+import { nextStep, type Choose, type TimeChoice } from '../lib/timeChoice'
 import { useApi } from '../lib/useApi'
 import { useStepFocus, useTimeChoice } from '../lib/useTimeChoice'
 
 type Invite = Response<'GET /api/invite/:token'>
+
+/** Past the first question, when what it's for shrinks to a small title. */
+const started = ({ leaderId, day }: TimeChoice) => leaderId !== undefined || day !== undefined
 
 function ChooseTime({ token, invite, onBooked }: { token: string; invite: Invite; onBooked: (booked: Booked) => void }) {
   const { firstName, type } = invite
@@ -29,14 +31,13 @@ function ChooseTime({ token, invite, onBooked }: { token: string; invite: Invite
 
   async function book(form: FormData) {
     if (!startsAt) throw new Error('Choose a time first.')
-    const { text, checked } = read(form)
-    const textsOk = checked('textsOk')
+    const { text } = read(form)
     try {
       const result = await api('POST /api/invite/:token', {
         token,
-        body: { leaderId: choice.leaderId ?? null, startsAt, notes: text('notes'), textsOk },
+        body: { leaderId: choice.leaderId ?? null, startsAt, notes: text('notes') },
       })
-      onBooked({ ...result, askedForTexts: textsOk })
+      onBooked({ ...result, askedForTexts: request.last?.texts ?? false })
       window.scrollTo(0, 0)
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 409)) throw err
@@ -49,18 +50,20 @@ function ChooseTime({ token, invite, onBooked }: { token: string; invite: Invite
 
   return (
     <div className="grid gap-8">
-      <section>
-        <div className="flex flex-wrap items-center gap-x-2">
-          <p>
-            Booking for <strong>{firstName}</strong>
-          </p>
-          <ButtonLink variant="ghost" to={`/appt?type=${type.slug}`}>
-            Not you?
-          </ButtonLink>
-        </div>
-        <h2 className="mt-2 text-2xl">{type.name}</h2>
-        <p className="mt-1 text-muted">{[type.description, `${type.minutes} minutes.`].filter(Boolean).join(' ')}</p>
-      </section>
+      {!started(choice) && (
+        <section>
+          <div className="flex flex-wrap items-center gap-x-2">
+            <p>
+              Booking for <strong>{firstName}</strong>
+            </p>
+            <ButtonLink variant="ghost" to={`/appt?type=${type.slug}`}>
+              Not you?
+            </ButtonLink>
+          </div>
+          <h2 className="mt-2 text-2xl">{type.name}</h2>
+          <p className="mt-1 text-muted">{[type.description, `${type.minutes} minutes.`].filter(Boolean).join(' ')}</p>
+        </section>
+      )}
       <div ref={steps}>
         <Load request={request} skeleton={<TimePickerSkeleton />}>
           {(open) => <TimePicker open={open} choice={choice} onChoose={choose} problem={taken} />}
@@ -75,8 +78,13 @@ function ChooseTime({ token, invite, onBooked }: { token: string; invite: Invite
             busyLabel="Booking…"
             onSave={book}
           >
-            {request.last?.texts && <Checkbox label={APPOINTMENT_TEXT_CONSENT} name="textsOk" />}
             <TextArea label="Notes" name="notes" hint="Only the bishopric can read this." />
+            {/* No box here, unlike /appt: lists only go to people who already agreed to texts about appointments. */}
+            {request.last?.texts && (
+              <p className="text-sm text-muted">
+                We’ll text you a confirmation and reminders, unless you’ve stopped our texts. Reply STOP any time to stop them.
+              </p>
+            )}
           </Form>
         </section>
       </div>
@@ -107,10 +115,17 @@ function InviteSkeleton() {
 export default function InvitePage() {
   const { token = '' } = useParams()
   const request = useApi('GET /api/invite/:token', { token })
+  const [choice] = useTimeChoice()
   const [booked, setBooked] = useState<Booked | null>(null)
   if (booked) return <BookingConfirmed {...booked} />
+  const invite = request.data
+  const compact = started(choice) && !request.error && !invite?.booked
   return (
-    <Page title="Choose a time">
+    <Page
+      title={compact && invite ? invite.type.name : 'Choose a time'}
+      compact={compact}
+      intro={compact && (invite ? `${invite.type.minutes} minutes, for ${invite.firstName}` : <Skeleton className="w-40" />)}
+    >
       {request.error?.status === 404 ? (
         <Notice>
           <p>This link has stopped working. You can still book without it.</p>
@@ -119,7 +134,7 @@ export default function InvitePage() {
           </ButtonLink>
         </Notice>
       ) : (
-        <Load request={request} skeleton={<InviteSkeleton />}>
+        <Load request={request} skeleton={compact ? <TimePickerSkeleton /> : <InviteSkeleton />}>
           {(invite) =>
             invite.booked ? (
               <Notice tone="success">

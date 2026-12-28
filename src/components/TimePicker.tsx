@@ -45,7 +45,7 @@ function Who({ open: { leaders, times }, onPick }: { open: Open; onPick: (leader
   )
 }
 
-/** A month with the open days filled in. Only those can be pressed. */
+/** A whole month with the open days filled in. The rest are gray, even days that are over, and can't be pressed. */
 function OpenDays({ days, day, onPick }: { days: Set<string>; day?: string; onPick: (day: string) => void }) {
   const sorted = [...days].sort()
   const [first, last] = [sorted[0].slice(0, 7), sorted[sorted.length - 1].slice(0, 7)]
@@ -59,8 +59,6 @@ function OpenDays({ days, day, onPick }: { days: Set<string>; day?: string; onPi
   }
   const swipe = useSwipe(move)
   const cells = monthGrid(month)
-  // Leave out weeks that are over, so the open days are on screen without scrolling.
-  const over = month === today.slice(0, 7) ? Math.floor(cells.indexOf(today) / 7) * 7 : 0
 
   return (
     <div {...swipe} className="touch-pan-y touch-pinch-zoom">
@@ -79,7 +77,7 @@ function OpenDays({ days, day, onPick }: { days: Set<string>; day?: string; onPi
       </div>
       <Weekdays />
       <div className="grid grid-cols-7 gap-y-1">
-        {cells.slice(over).map((date, i) => {
+        {cells.map((date, i) => {
           if (!date) return <span key={i} />
           const open = days.has(date)
           return (
@@ -183,7 +181,7 @@ function When({
                   const on = startsAt === (stay ? choice.startsAt : pressed)
                   const next = on && !stay
                   return (
-                    <div key={startsAt} className="flex gap-2">
+                    <div key={startsAt} className="flex">
                       <Button
                         variant={on ? 'primary' : 'secondary'}
                         className="min-w-0 flex-1"
@@ -192,15 +190,24 @@ function When({
                       >
                         {formatClock(startsAt)}
                       </Button>
-                      {next && (
-                        <Button
-                          variant="secondary"
-                          className="flex-1 border-primary motion-safe:animate-fade-in"
-                          aria-label={`Next, with ${formatClock(startsAt)}`}
-                          onClick={() => onChoose({ ...choice, startsAt })}
+                      {/* Always there, with no width until its time is pressed, so it can grow in from the right and shrink away.
+                          Lined up on the right, so it never sticks out past the screen while it's narrow. */}
+                      {!stay && (
+                        <div
+                          inert={!next}
+                          className={`flex min-w-0 basis-0 justify-end duration-300 ease-out motion-safe:transition-[flex-grow,margin,opacity] ${
+                            next ? 'ml-2 grow' : 'ml-0 grow-0 overflow-hidden opacity-0'
+                          }`}
                         >
-                          Next
-                        </Button>
+                          <Button
+                            variant="secondary"
+                            className="w-full border-primary"
+                            aria-label={`Next, with ${formatClock(startsAt)}`}
+                            onClick={() => onChoose({ ...choice, startsAt })}
+                          >
+                            Next
+                          </Button>
+                        </div>
                       )}
                     </div>
                   )

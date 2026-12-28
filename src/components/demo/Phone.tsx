@@ -125,7 +125,7 @@ function Browser({ url, booked, onBack }: { url: string; booked: boolean; onBack
           <span className="truncate">{host}</span>
         </p>
       </div>
-      <div ref={screen} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [&_h1]:text-3xl [&_main]:px-4">
+      <div ref={screen} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [&_main:not([data-compact])_h1]:text-3xl [&_main]:px-4">
         <MemoryRouter basename={`/${DEMO_WARD.slug}`} initialEntries={[pathname + search + hash]}>
           <Routes>
             <Route path="/b/:token" element={<InvitePage />} />

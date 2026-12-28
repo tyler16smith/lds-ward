@@ -19,9 +19,9 @@ const LATE_DAYS = 14
 const TIME_LIMIT = 4 * 60 * 1000
 
 /** When it goes out if not on its next date. Never today or earlier. */
-export function dateAfter({ startsOn, months, nextOn }: Pick<Repeat, 'startsOn' | 'months' | 'nextOn'>) {
+export function dateAfter({ startsOn, months, week, nextOn }: Pick<Repeat, 'startsOn' | 'months' | 'week' | 'nextOn'>) {
   const today = wardToday()
-  return nextRepeat(startsOn, months, nextOn > today ? nextOn : today)
+  return nextRepeat(startsOn, months, week, nextOn > today ? nextOn : today)
 }
 
 /** Whether a booking link would open a page with times to choose. */

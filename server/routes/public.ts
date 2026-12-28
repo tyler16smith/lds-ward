@@ -282,8 +282,8 @@ export function registerPublicRoutes(app: Hono) {
       phone,
       email: member.email,
       memberId: member.id,
-      // The link could be on a phone they no longer use, so the ward also needs their consent on record.
-      textsOk: body.textsOk && member.textConsentAt !== null,
+      // They agreed to texts about appointments before we could send the link. They may have changed their mind since.
+      textsOk: member.textConsentAt !== null,
     })
   })
 

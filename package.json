@@ -11,6 +11,7 @@
     "dev:api": "tsx watch server/dev.ts",
     "dev:web": "vite",
     "build": "tsc -b && vite build",
+    "vercel-build": "if [ \"$VERCEL_ENV\" = production ]; then npm run check && npm run db:migrate -- --hosted; else npm run build; fi",
     "preview": "vite preview",
     "lint": "oxlint --deny-warnings",
     "typecheck": "tsc -b",

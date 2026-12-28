@@ -559,7 +559,9 @@ export const outreachRepeats = pgTable('outreach_repeats', {
   // Who gets it is worked out each time, so new members are included.
   rule: jsonb('rule').$type<RepeatRule>().notNull(),
   months: integer('months').notNull(),
-  // The day it was first sent. Later dates are counted from here, so the 31st stays the 31st where a month has one.
+  // 1 to 4, or 5 for the last: which one of startsOn's weekday in the month. Empty is the same day of the month.
+  week: integer('week'),
+  // Later dates are counted from here: the day it was first sent, or the next date a leader chose. That way the 31st stays the 31st where a month has one.
   startsOn: calendarDate('starts_on').notNull(),
   nextOn: calendarDate('next_on').notNull(),
   createdBy: integer('created_by').references(() => portalUsers.id, { onDelete: 'set null' }),

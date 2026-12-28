@@ -1,5 +1,5 @@
 import { bookedText, cancelledText, movedText, reminderText } from '../../shared/appointmentTexts.ts'
-import type { Api, ApiKey, Json } from '../../shared/contract.ts'
+import type { Api, ApiKey, Json, OutreachDirectory } from '../../shared/contract.ts'
 import {
   canSendList,
   fillIn,
@@ -7,7 +7,9 @@ import {
   hasBooked,
   LIST_HOURS,
   nextRepeat,
+  repeatStart,
   whoGetsRepeat,
+  whyNotNextOn,
   type Outcome,
   type Person,
   type RepeatMonths,
@@ -38,6 +40,7 @@ const types = [
   { id: 1, slug: DEMO_TYPE, name: 'Tithing settlement', description: 'A short visit with a member of the bishopric.', minutes: 15, leaderIds: [1, 2, 3] },
   { id: 2, slug: 'bishop', name: 'Meet with the bishop', description: null, minutes: 30, leaderIds: [1] },
   { id: 3, slug: 'tr_renewal', name: 'Temple recommend', description: 'For renewing a recommend.', minutes: 15, leaderIds: [2, 3] },
+  { id: 4, slug: 'ministering', name: 'Ministering interview', description: 'Talk about your ministering assignment.', minutes: 15, leaderIds: [2, 3] },
 ]
 
 const hours = (...days: [weekday: number, starts: string, ends: string][]) =>
@@ -97,7 +100,7 @@ type Appointment = {
 }
 type Row = { id: number; memberId: number; token: string; outcome: Outcome; skipReason: SkipReason | null; replied: boolean }
 type List = { id: number; requestKey: string; body: string; typeId: number | null; audience: string; createdAt: Date; rows: Row[]; answered: boolean }
-type Repeat = { id: number; body: string; typeId: number | null; audience: string; months: RepeatMonths; startsOn: string; nextOn: string; rule: RepeatRule }
+type Repeat = { id: number; body: string; typeId: number | null; audience: string; months: RepeatMonths; week: number | null; startsOn: string; nextOn: string; rule: RepeatRule }
 
 /** Where someone is in the demo, which decides the hint they see. */
 export type DemoStep = 'send' | 'open' | 'book' | 'booked' | 'reminded' | 'done'
@@ -192,7 +195,16 @@ export function createDemoWard({ origin }: { origin: string }): DemoWard {
     automatic: false,
   })
   const listById = (id: number) => found(lists.find((l) => l.id === id), 'That list no longer exists.')
-  const dateAfter = (r: Repeat) => nextRepeat(r.startsOn, r.months, r.nextOn)
+  const directory = (): Json<OutreachDirectory> => ({
+    mode: 'on',
+    wardName: DEMO_WARD.name,
+    linkStart: link('/b/'),
+    tokenLength: TOKEN_LENGTH,
+    people: people(),
+    types: types.map(({ id, slug, name }) => ({ id, slug, name })),
+    groups: [],
+  })
+  const dateAfter = (r: Repeat) => nextRepeat(r.startsOn, r.months, r.week, r.nextOn)
 
   function timesFor(typeId: number, ignore?: Appointment) {
     const type = typeById(typeId)!
@@ -274,7 +286,7 @@ export function createDemoWard({ origin }: { origin: string }): DemoWard {
         }))
         .reverse(),
       repeats: repeats.map((r) => ({
-        ...{ id: r.id, body: r.body, audience: r.audience, months: r.months, nextOn: r.nextOn },
+        ...{ id: r.id, body: r.body, audience: r.audience, months: r.months, week: r.week, startsOn: r.startsOn, nextOn: r.nextOn },
         typeName: typeById(r.typeId)?.name ?? null,
         typeSlug: typeById(r.typeId)?.slug ?? null,
         authorName: DEMO_LEADER,
@@ -283,15 +295,7 @@ export function createDemoWard({ origin }: { origin: string }): DemoWard {
       })),
     }),
 
-    'GET /api/portal/outreach/people': () => ({
-      mode: 'on',
-      wardName: DEMO_WARD.name,
-      linkStart: link('/b/'),
-      tokenLength: TOKEN_LENGTH,
-      people: people(),
-      types: types.map(({ id, slug, name }) => ({ id, slug, name })),
-      groups: [],
-    }),
+    'GET /api/portal/outreach/people': directory,
 
     'GET /api/portal/outreach/:id': ({ id }) => {
       const list = listById(id)
@@ -314,16 +318,17 @@ export function createDemoWard({ origin }: { origin: string }): DemoWard {
       if (!canSendList(now())) throw new ApiError(LIST_HOURS, 409)
       const same = lists.find((l) => l.requestKey === requestKey)
       if (same) return { id: same.id }
+      const badDate = repeat && whyNotNextOn(repeat.nextOn, repeat.week, wardToday(now()))
+      if (badDate) throw new ApiError(badDate, 400)
       const chosen = members.filter((m) => !m.blocked && memberIds.includes(m.id))
       if (chosen.length === 0) throw new ApiError('Choose who to text.', 400)
       const rows = chosen.map((m): Row => ({ id: nextId(), memberId: m.id, token: newToken(), outcome: 'waiting', skipReason: null, replied: false }))
       const list: List = { id: nextId(), requestKey, body, typeId: typeId ?? null, audience, createdAt: now(), rows, answered: false }
       lists.push(list)
       if (repeat) {
-        const { months, audience, who, changed, notBooked, withinDays } = repeat
-        const today = wardToday(now())
+        const { months, week, nextOn, audience, who, changed, notBooked, withinDays } = repeat
         repeats.push({
-          ...{ id: nextId(), body, typeId: list.typeId, audience, months, startsOn: today, nextOn: nextRepeat(today, months, today) },
+          ...{ id: nextId(), body, typeId: list.typeId, audience, months, week, startsOn: repeatStart(wardToday(now()), months, week, nextOn), nextOn },
           rule: { who, changed, notBooked: notBooked ?? null, withinDays },
         })
       }
@@ -376,6 +381,24 @@ export function createDemoWard({ origin }: { origin: string }): DemoWard {
       return ok
     },
 
+    'GET /api/portal/outreach/repeats/:id': ({ id }) => {
+      const { audience: _audience, ...repeat } = found(repeats.find((r) => r.id === id), 'That list doesn’t repeat anymore.')
+      return { repeat: { ...repeat, organization: null }, directory: directory() }
+    },
+
+    'PUT /api/portal/outreach/repeats/:id': ({ id, body: input }) => {
+      const repeat = found(repeats.find((r) => r.id === id), 'That list doesn’t repeat anymore.')
+      const { body, typeId, audience, who, changed, notBooked, withinDays, months, week, nextOn } = input
+      const badDate = whyNotNextOn(nextOn, week, wardToday(now()))
+      if (badDate) throw new ApiError(badDate, 400)
+      Object.assign(repeat, {
+        ...{ body, typeId: typeId ?? null, audience, months, week, nextOn },
+        rule: { who, changed, notBooked, withinDays },
+        startsOn: repeatStart(repeat.startsOn, months, week, nextOn),
+      })
+      return ok
+    },
+
     'DELETE /api/portal/outreach/repeats/:id': ({ id }) => {
       repeats.splice(0, repeats.length, ...repeats.filter((r) => r.id !== id))
       return ok
@@ -407,14 +430,14 @@ export function createDemoWard({ origin }: { origin: string }): DemoWard {
     'POST /api/invite/:token': ({ token, body }) => {
       const { list, type, member } = invited(token)
       if (hasBookedFrom(list, member.id)) throw new ApiError('You’ve already booked this.', 409)
-      const textsOk = body.textsOk === true
       const { token: manageToken, leaderName, startsAt } = book(
         member.id,
         type.id,
         freeTime(type.id, String(body.startsAt), body.leaderId),
-        textsOk,
+        // The demo's lists only go to people who agreed to texts.
+        true,
       )
-      return { manageToken, leaderName, startsAt: startsAt.toISOString(), texted: textsOk }
+      return { manageToken, leaderName, startsAt: startsAt.toISOString(), texted: true }
     },
 
     'GET /api/appointments/manage/:token': ({ token }) => {

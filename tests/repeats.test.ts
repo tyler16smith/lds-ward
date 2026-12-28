@@ -17,8 +17,8 @@ import {
   outreachRepeats,
   textOptOuts,
 } from '../server/schema.ts'
-import { nextRepeat } from '../shared/outreach.ts'
-import { addDays, addMonths, wardInstant } from '../shared/time.ts'
+import { LAST_WEEK, nextRepeat, repeatStart, upcomingInMonth, weekOf, whyNotNextOn } from '../shared/outreach.ts'
+import { addDays, addMonths, wardInstant, weekday } from '../shared/time.ts'
 import { call, json, leader, resetDatabase, signIn } from './helpers.ts'
 
 const START = '2027-01-15'
@@ -67,7 +67,7 @@ const person = (i: number, extra: Partial<typeof members.$inferInsert> = {}) => 
   textConsentAt: new Date(),
   ...extra,
 })
-const everyone = { months: 3, audience: 'Everyone', who: 'all', changed: [], notBooked: null, withinDays: 0 }
+const everyone = { months: 3, week: null, nextOn: NEXT, audience: 'Everyone', who: 'all', changed: [], notBooked: null, withinDays: 0 }
 
 /** Months pass in these tests, so the first sign-in runs out. */
 const signInAgain = () => signIn('secretary@example.com')
@@ -107,9 +107,51 @@ describe('dates', () => {
     expect(addMonths('2027-01-31', 1)).toBe('2027-02-28')
     expect(addMonths('2027-11-30', 3)).toBe('2028-02-29')
     expect(addMonths('2027-12-15', 1)).toBe('2028-01-15')
-    expect(nextRepeat('2027-01-31', 1, '2027-02-28')).toBe('2027-03-31')
-    expect(nextRepeat('2027-01-15', 3, '2027-01-15')).toBe('2027-04-15')
-    expect(nextRepeat('2027-01-15', 3, '2027-12-01')).toBe('2028-01-15')
+    expect(nextRepeat('2027-01-31', 1, null, '2027-02-28')).toBe('2027-03-31')
+    expect(nextRepeat('2027-01-15', 3, null, '2027-01-15')).toBe('2027-04-15')
+    expect(nextRepeat('2027-01-15', 3, null, '2027-12-01')).toBe('2028-01-15')
+  })
+
+  it('are counted from the next one a leader chooses', () => {
+    expect(repeatStart('2027-01-15', 3, null, '2027-04-15')).toBe('2027-01-15')
+    expect(repeatStart('2027-01-15', 3, null, '2027-02-15')).toBe('2027-02-15')
+    expect(repeatStart('2027-06-01', 3, null, '2027-02-15')).toBe('2027-02-15')
+    // Left alone, the 31st comes back after February.
+    expect(repeatStart('2027-01-31', 1, null, '2027-02-28')).toBe('2027-01-31')
+  })
+})
+
+describe('days of the week', () => {
+  // Jan 2027 starts on a Friday.
+  it('fall on the same one of the month each time', () => {
+    expect(nextRepeat('2027-01-03', 3, 1, '2027-01-03')).toBe('2027-04-04')
+    expect(nextRepeat('2027-01-19', 1, 3, '2027-01-19')).toBe('2027-02-16')
+    expect(nextRepeat('2027-01-03', 3, 1, '2027-12-31')).toBe('2028-01-02')
+    // The last is sometimes the fifth.
+    expect(nextRepeat('2027-01-31', 1, 5, '2027-01-31')).toBe('2027-02-28')
+    expect(nextRepeat('2027-02-28', 1, 5, '2027-04-25')).toBe('2027-05-30')
+  })
+
+  it('work for every weekday, month and week', () => {
+    for (let date = '2027-01-01'; date < '2029-01-01'; date = addDays(date, 1)) {
+      const week = weekOf(date)
+      expect(whyNotNextOn(date, week, '2026-12-31') ?? '').toBe('')
+      const next = nextRepeat(date, 1, week, date)
+      expect(weekday(next)).toBe(weekday(date))
+      expect(next.slice(0, 7)).toBe(addMonths(`${date.slice(0, 7)}-01`, 1).slice(0, 7))
+      if (week < LAST_WEEK) expect(weekOf(next)).toBe(week)
+    }
+  })
+
+  it('come from a date, or give the next one', () => {
+    expect(weekOf('2027-02-28')).toBe(4)
+    expect(weekOf('2027-02-28', LAST_WEEK)).toBe(LAST_WEEK)
+    expect(weekOf('2027-02-21', LAST_WEEK)).toBe(3)
+    expect(weekOf('2027-01-31')).toBe(LAST_WEEK)
+    expect(upcomingInMonth('2027-04-15', 0, 1, START)).toBe('2027-04-04')
+    // This month's has passed, even in December.
+    expect(upcomingInMonth(START, 0, 1, START)).toBe('2027-02-07')
+    expect(upcomingInMonth('2027-12-31', 1, 1, '2027-12-31')).toBe('2028-01-03')
   })
 })
 
@@ -119,7 +161,7 @@ describe('a list that repeats', () => {
     const requestKey = randomUUID()
     for (let i = 0; i < 3; i++) expect((await save({}, { requestKey })).status).toBe(200)
     expect(await repeats()).toEqual([
-      { id: 1, body: 'Hello', audience: 'Everyone', months: 3, nextOn: NEXT, afterNext: '2027-07-15', typeName: null, typeSlug: null, authorName: 'secretary', people: 3 },
+      { id: 1, body: 'Hello', audience: 'Everyone', months: 3, week: null, startsOn: START, nextOn: NEXT, afterNext: '2027-07-15', typeName: null, typeSlug: null, authorName: 'secretary', people: 3 },
     ])
     goTo('2027-04-14')
     expect(await run()).toMatchObject({ status: 200, handled: 0 })
@@ -130,7 +172,7 @@ describe('a list that repeats', () => {
   it('makes no repeat unless asked, and refuses one that makes no sense', async () => {
     const { save } = await setUp()
     expect((await save({}, { repeat: null })).status).toBe(200)
-    expect((await save({ months: 2 })).status).toBe(400)
+    expect((await save({ months: 5 })).status).toBe(400)
     expect((await save({ who: 'group:x' })).status).toBe(400)
     expect((await save({ notBooked: 99 })).status).toBe(404)
     expect(await db.select().from(outreachRepeats)).toEqual([])
@@ -202,7 +244,7 @@ describe('a list that repeats', () => {
 
   it('waits for open times, and gives up on a date after two weeks', async () => {
     const { save, addHours } = await setUp()
-    await save({ months: 1 }, withLink)
+    await save({ months: 1, nextOn: '2027-02-15' }, withLink)
     goTo('2027-02-15')
     expect(await run()).toMatchObject({ handled: 0, postponed: 1 })
     expect(await nextOn()).toBe('2027-02-15')
@@ -240,6 +282,86 @@ describe('a list that repeats', () => {
     await run()
     expect(sent).toEqual([])
     expect(await nextOn()).toBe(NEXT)
+  })
+
+  it('goes out next on the date chosen, then on that day of the month', async () => {
+    const { save, repeats } = await setUp()
+    for (const nextOn of ['', START, '2027-01-14', '2029-02-01']) expect((await save({ nextOn })).status).toBe(400)
+    expect(await db.select().from(outreach)).toEqual([])
+    await save({ nextOn: '2027-02-10' })
+    expect((await repeats())[0]).toMatchObject({ nextOn: '2027-02-10', afterNext: '2027-05-10' })
+    goTo('2027-02-10')
+    await run()
+    expect(sent).toHaveLength(3)
+    expect(await nextOn()).toBe('2027-05-10')
+  })
+
+  it('goes out on the same weekday of the month', async () => {
+    const { save, repeats } = await setUp()
+    expect((await save({ week: 2, nextOn: '2027-02-07' })).status).toBe(400)
+    expect((await save({ week: 6, nextOn: '2027-02-07' })).status).toBe(400)
+    expect((await save({ week: 1, nextOn: '2027-02-07' })).status).toBe(200)
+    expect((await repeats())[0]).toMatchObject({ week: 1, nextOn: '2027-02-07', afterNext: '2027-05-02' })
+    goTo('2027-02-07')
+    await run()
+    expect(sent).toHaveLength(3)
+    expect(await nextOn()).toBe('2027-05-02')
+    const cookie = await signInAgain()
+    const body = { ...everyone, body: 'Hello', months: 1, week: 5, nextOn: '2027-02-23', was: '2027-05-02' }
+    expect((await call('PUT', '/api/portal/outreach/repeats/1', { cookie, body })).status).toBe(200)
+    expect((await repeats(cookie))[0]).toMatchObject({ week: 5, nextOn: '2027-02-23', afterNext: '2027-03-30' })
+  })
+
+  it('can change how often and when, unless it just went out', async () => {
+    const { cookie, save, repeats } = await setUp()
+    await save()
+    const change = (body: object, as = cookie) =>
+      call('PUT', '/api/portal/outreach/repeats/1', { cookie: as, body: { ...everyone, body: 'Hello', months: 6, nextOn: '2027-03-01', was: NEXT, ...body } })
+    expect((await change({ nextOn: START })).status).toBe(400)
+    expect((await change({ months: 5 })).status).toBe(400)
+    expect((await change({})).status).toBe(200)
+    expect((await repeats())[0]).toMatchObject({ months: 6, nextOn: '2027-03-01', afterNext: '2027-09-01' })
+    goTo('2027-03-01')
+    await run()
+    expect((await change({ nextOn: '2027-03-02', was: '2027-03-01' }, await signInAgain())).status).toBe(409)
+    expect(await nextOn()).toBe('2027-09-01')
+  })
+
+  it('can change who gets it and what it says, from the next one on', async () => {
+    const { cookie, addHours, save } = await setUp()
+    await addHours()
+    await save()
+    const path = '/api/portal/outreach/repeats/1'
+    const put = (body: object) => call('PUT', path, { cookie, body: { ...everyone, body: 'Hello', was: NEXT, ...body } })
+    expect((await put({ who: 'picked' })).status).toBe(400)
+    expect((await put({ body: 'Book: {booking link}' })).status).toBe(400)
+    expect((await put({ typeId: 99 })).status).toBe(404)
+    expect((await put({ notBooked: 99 })).status).toBe(404)
+    expect((await put({ ...withLink, who: 'picked', changed: [2], audience: 'Picked names' })).status).toBe(200)
+    const { repeat, directory } = await json('GET /api/portal/outreach/repeats/1' as 'GET /api/portal/outreach/repeats/:id', { cookie })
+    expect(repeat).toMatchObject({ ...withLink, rule: { who: 'picked', changed: [2] }, months: 3, nextOn: NEXT, startsOn: START })
+    expect(directory.people).toHaveLength(3)
+    expect(sent).toEqual([])
+    goTo(NEXT)
+    await run()
+    expect(texted()).toEqual([numberOf(2)])
+    expect(sent[0].Body).toContain('Book: https://')
+    const lists = await db.select().from(outreach).orderBy(asc(outreach.id))
+    expect(lists.map((l) => [l.body, l.audience])).toEqual([['Hello', 'Everyone'], [withLink.body, 'Picked names']])
+  })
+
+  it('stays with its presidency when the bishopric changes it', async () => {
+    const { cookie, save } = await setUp()
+    await save()
+    await db.update(outreachRepeats).set({ organization: 'elders_quorum' })
+    await db.update(members).set({ organization: 'elders_quorum' }).where(eq(members.id, 1))
+    const { directory } = await json('GET /api/portal/outreach/repeats/1' as 'GET /api/portal/outreach/repeats/:id', { cookie })
+    expect(directory.people.map((p) => p.id)).toEqual([1])
+    const body = { ...everyone, body: 'New words', was: NEXT }
+    // Nobody in that presidency holds this type.
+    expect((await call('PUT', '/api/portal/outreach/repeats/1', { cookie, body: { ...body, ...withLink } })).status).toBe(404)
+    expect((await call('PUT', '/api/portal/outreach/repeats/1', { cookie, body })).status).toBe(200)
+    expect((await db.select().from(outreachRepeats))[0]).toMatchObject({ body: 'New words', organization: 'elders_quorum' })
   })
 
   it('can be skipped once however often it’s pressed', async () => {

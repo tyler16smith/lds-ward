@@ -68,7 +68,7 @@ function hintFor(
     case 'open':
       return { text: `${name} got your text. Open it on the phone, then tap the link.` }
     case 'book':
-      return { text: `Now you’re ${name}. Pick a time, and check the box to get reminders.` }
+      return { text: `Now you’re ${name}. Pick a time.` }
     case 'booked':
       return skip
         ? { text: `${name} is booked, and your list shows it. A reminder goes out by itself.`, action: skip }

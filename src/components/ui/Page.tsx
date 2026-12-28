@@ -8,6 +8,7 @@ export function Page({
   title,
   intro,
   wide = false,
+  compact = false,
   back,
   action,
   children,
@@ -15,6 +16,8 @@ export function Page({
   title: string
   intro?: ReactNode
   wide?: boolean
+  /** A small title, for the later steps of a page that asks one question at a time. */
+  compact?: boolean
   /** For a page that isn't in the menu: the menu page it belongs to. */
   back?: { to: string; label: string }
   action?: ReactNode
@@ -22,7 +25,7 @@ export function Page({
 }) {
   usePageTitle(title)
   return (
-    <main className={`mx-auto px-4 py-8 lg:px-8 lg:py-10 ${wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
+    <main data-compact={compact || undefined} className={`mx-auto px-4 lg:px-8 ${compact ? 'pt-4 pb-8' : 'py-8 lg:py-10'} ${wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
       {back && (
         <ButtonLink variant="ghost" to={back.to} className="mb-2 -ml-3">
           <ArrowLeft aria-hidden className="size-4 shrink-0" />
@@ -30,11 +33,11 @@ export function Page({
         </ButtonLink>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-3xl md:text-4xl">{title}</h1>
+        <h1 className={compact ? 'text-xl' : 'text-3xl md:text-4xl'}>{title}</h1>
         {action}
       </div>
-      {intro && <p className="mt-2 text-muted">{intro}</p>}
-      <div className="mt-6">{children}</div>
+      {intro && <p className={compact ? 'text-sm text-muted' : 'mt-2 text-muted'}>{intro}</p>}
+      <div className={compact ? 'mt-2' : 'mt-6'}>{children}</div>
     </main>
   )
 }

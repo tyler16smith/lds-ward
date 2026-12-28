@@ -11,13 +11,17 @@ async function run() {
   const url = databaseUrl()
   if (!isLocalDatabase(url) && !process.argv.includes('--hosted')) {
     throw new Error(
-      `DATABASE_URL points at ${databaseHost(url)}. Try the migration on a Neon branch first, then add: -- --hosted`,
+      `DATABASE_URL points at ${databaseHost(url)}. Deploying migrates the real one. If you mean to do it by hand, add: -- --hosted`,
     )
   }
 
-  // Plain Postgres, not Neon's HTTP driver, because this needs a transaction.
-  const client = postgres(url, { max: 1, onnotice: () => {} })
+  // Plain Postgres, not Neon's HTTP driver, because this needs a transaction. The lock below belongs to
+  // one connection, so go straight to the database instead of through Neon's pooler.
+  const client = postgres(url.replace('-pooler.', '.'), { max: 1, onnotice: () => {} })
   try {
+    // Two deployments at once take turns. Waiting on a busy table fails instead of holding up the site.
+    await client`SELECT pg_advisory_lock(172)`
+    await client`SET lock_timeout = '10s'`
     // Databases made with the old `db:push` already have the first migration's tables.
     const [state] = await client`
       SELECT to_regclass('public.settings') IS NOT NULL AS has_tables,

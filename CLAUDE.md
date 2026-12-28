@@ -1,6 +1,6 @@
 # Ward sites
 
-This repo is public (`tyler16smith/lds-ward`, MIT), so never commit real people's details, secrets, or photos we don't have the rights to. Pushing to `main` deploys to the real site, so run new migrations first. Open questions about Church policy, permission or registrations go in `private-notes/`, which git ignores, never in `specs/`.
+This repo is public (`tyler16smith/lds-ward`, MIT), so never commit real people's details, secrets, or photos we don't have the rights to. Pushing to `main` deploys to the real site and runs new migrations on the real database. Open questions about Church policy, permission or registrations go in `private-notes/`, which git ignores, never in `specs/`.
 
 Public ward sites and leader portals, one per ward, at addresses like `/provo-ysa-172`. Real members' details live here, so privacy comes before convenience.
 
@@ -51,12 +51,12 @@ Public ward sites and leader portals, one per ward, at addresses like `/provo-ys
 - Only the bishopric role sees appointment notes, because notes to the bishop are confidential. Secretaries see that a note exists. The server leaves it out, so never rely on hiding it on screen.
 - An Elders Quorum or Relief Society presidency sees only its own leaders, members, lists and texts. The `presidencyOf(user.role)` check goes in every route that uses `appointments`, `schedules` or `messages`, with the filters in `server/presidency.ts`. Never show them that someone has met with the bishop. `tests/presidencies.test.ts` tries each route with someone else's id, so add new ones there.
 - Each text saves the presidency it belongs to in `organization`. A reply belongs to whoever texted that person last. Pass it to `sendText()`, and leave it null for the bishopric.
-- Text only people `whyNoText()` in `shared/texting.ts` allows, with two exceptions: someone who texted us can be answered (`whyNoReply()`), and someone who checked the box when booking gets texts about that appointment (`textsOk`). Never fill in consent for anyone. Changing a member's number clears it.
+- Text only people `whyNoText()` in `shared/texting.ts` allows, with two exceptions: someone who texted us can be answered (`whyNoReply()`), and someone who checked the box when booking gets texts about that appointment (`textsOk`). The page a list's link opens has no box, because those people already agreed: the server sets `textsOk` from their consent on record. Never fill in consent for anyone. Changing a member's number clears it.
 - Importing a CSV (`shared/memberImport.ts`) never sets consent and never changes someone already listed. The page and the server both match people with `matchMembers()`, and columns we don't use stay in the browser.
 - While `TEXTING_TEST_NUMBERS` is set, the real site texts only those numbers and refuses the rest. Check `canText()` or `whyNotInTest()` in `server/twilio.ts`, not just `textingMode()`.
 - Send texts only through `server/texting.ts`. It refuses numbers that replied STOP, saves each text before sending it, and never sends one twice. Texts never say what an appointment is for.
 - Texts to a list go through `server/outreach.ts`, in batches the page asks for, or the job for lists that repeat. Keep the unique `recipient_id` on `text_messages`: it's what guarantees one text per person. Consent and STOP are checked again as each text goes, and lists only go between 9 AM and 8 PM.
-- A list can repeat every few months (`outreach_repeats`, `server/repeats.ts`). It saves a rule for who gets it, not names, and `whoGetsRepeat()` applies it each time. The job at `/api/cron/lists` makes an ordinary list and sends it through `sendBatch()`, so consent, STOP and hours are checked as usual. Moving `next_on` in the same statement is what stops a list being made twice. It waits while nobody has open times.
+- A list can repeat every few months (`outreach_repeats`, `server/repeats.ts`). It saves a rule for who gets it, not names, and `whoGetsRepeat()` applies it each time. The job at `/api/cron/lists` makes an ordinary list and sends it through `sendBatch()`, so consent, STOP and hours are checked as usual. Moving `next_on` in the same statement is what stops a list being made twice. It waits while nobody has open times. A leader can choose the next date, and later ones are counted from `starts_on`, which `repeatStart()` sets. `week` makes it a weekday, like the first Sunday, instead of the same day of the month. Editing one opens the page it was written on (`Compose`), and it stays with its presidency.
 - Pictures and videos people text stay with Twilio. We save only how many came. `/api/portal/texts/:id/media` gets them for whoever can read that text, and passes on only the types in `SHOWN` (`server/twilio.ts`). Never give the page a Twilio address or save the files.
 - A booking link from a list (`/b/<token>`) shows a first name and the appointment type, and nothing else about the member.
 - Don't log request bodies or member details, and don't put real people's details in tests.
@@ -82,7 +82,9 @@ Public ward sites and leader portals, one per ward, at addresses like `/provo-ys
 
 - Neon's HTTP driver has no transactions. When several writes must succeed together, use one SQL statement (see saving hours in `server/routes/schedules.ts`).
 - Never edit a migration that has been applied. Read generated SQL before running it, especially for drops and type changes.
-- Test migrations on a Neon branch before the real database. `db:migrate` refuses hosted databases without `-- --hosted`.
+- Local work uses its own Neon project, `lds-ward-local`, with made-up people. `LOCAL_DATABASE_HOST` in `.env` is what lets scripts change it. Never set it to the real host, and never copy real data there.
+- Deploying migrates the real database: `vercel-build` in `package.json` runs `check`, then `db:migrate`, only for production. Don't migrate it by hand.
+- The old code runs on the new database for a minute, so every migration must work with both. Add a column in one deploy, and drop or rename the old one in a later deploy. Try one that changes existing rows on a Neon branch of the real database first.
 
 ## Interface
 

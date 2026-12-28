@@ -370,7 +370,7 @@ describe('booking from the link', () => {
   it('books as the member without giving their details away', async () => {
     const { token, person, id, results } = await invite()
     const path = `/api/invite/${token}`
-    const res = await call('POST', path, { body: { startsAt: at('13:00'), notes: 'Private', textsOk: true, name: 'Someone Else' } })
+    const res = await call('POST', path, { body: { startsAt: at('13:00'), notes: 'Private', name: 'Someone Else' } })
     expect(res.status).toBe(200)
     expect(await res.text()).not.toMatch(/Secret|801555|example\.com|Private/)
     const [booking] = await db.select().from(appointments)
@@ -381,7 +381,7 @@ describe('booking from the link', () => {
     expect(await db.select().from(appointments)).toHaveLength(1)
   })
 
-  it('sends reminders only if the box was checked and the ward has their consent', async () => {
+  it('sends no reminders to someone who took back their consent, whatever the page sends', async () => {
     const { token, person } = await invite()
     await db.update(members).set({ textConsentAt: null }).where(eq(members.id, person.id))
     await call('POST', `/api/invite/${token}`, { body: { startsAt: at('13:00'), textsOk: true } })

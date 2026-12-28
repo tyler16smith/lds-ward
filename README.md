@@ -22,6 +22,8 @@ npm run dev
 
 Seeding only fills an empty database. `npm run db:seed -- --reset` erases a local database and starts over.
 
+To use Neon instead of Docker, make a separate project just for local work, never a branch of the real one, because a branch copies real members. Put its connection string in `DATABASE_URL` and its host in `LOCAL_DATABASE_HOST`, so scripts know they may change and erase it.
+
 ## Checks
 
 `npm run check` runs types, lint, tests, the migration check and a build. GitHub runs it on every pull request.
@@ -64,7 +66,11 @@ Addresses from before there were several wards, like `/calendar`, go to the 172n
 2. Run `npm run db:generate -- --name what_changed` and read the SQL it writes in `drizzle/`.
 3. Run `npm run db:migrate`.
 
-For the real database, create a Neon branch and run the migration there first. Then run it on the main branch:
+4. Push to `main`. Vercel runs every check, then the new migrations on the real database, and then the site goes live. If anything fails, the site stays as it was, and a failed migration changes nothing.
+
+For a minute, the old code runs on the new database. So a migration has to work with both: add a column in one deploy, and drop or rename the old one in a later deploy. Try one that changes existing rows on a Neon branch of the real database first, then delete the branch.
+
+Previews don't migrate, so one that needs a new column shows errors until you run the migration on the preview branch yourself:
 
 ```bash
 DATABASE_URL='postgresql://...' npm run db:migrate -- --hosted
@@ -84,7 +90,7 @@ DATABASE_URL='postgresql://...' PORTAL_ADMIN_EMAIL='...' PORTAL_ADMIN_EMAIL_2='.
 
 3. Import this repo into Vercel and set `DATABASE_URL`. Use a separate Neon branch for the Preview environment, so previews never touch real data.
 4. In the project's Storage tab, create a **private** Blob store and connect it. Photo uploads need it.
-5. Deploy. Once the repo is connected, every push to `main` goes live, so run migrations before pushing code that needs them.
+5. Deploy. Once the repo is connected, every push to `main` checks the code, runs new migrations and goes live.
 
 ## Texting
 

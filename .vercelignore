@@ -6,7 +6,6 @@ uploads
 .claude
 dist
 node_modules
-tests
 specs
 private-notes
 *.log

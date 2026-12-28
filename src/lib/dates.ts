@@ -4,6 +4,9 @@ import { addDays, WARD_TIME_ZONE, wardTime, wardToday, weekday } from '../../sha
 
 export { addDays, weekday }
 
+/** In the order weekday() counts them. */
+export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
 export type WardEvent = Json<WardEventRow>
 
 // Calendar dates are plain YYYY-MM-DD strings, which sort and compare correctly.

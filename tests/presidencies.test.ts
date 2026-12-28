@@ -156,6 +156,8 @@ describe('a presidency’s appointments and schedules', () => {
       ['GET', '/api/portal/outreach/:id'],
       ['POST', '/api/portal/outreach/:id/continue'],
       ['POST', '/api/portal/outreach/:id/stop'],
+      ['GET', '/api/portal/outreach/repeats/:id'],
+      ['PUT', '/api/portal/outreach/repeats/:id', { body: 'Hi', audience: 'All', who: 'all', changed: [], notBooked: null, withinDays: 0, months: 1, week: null, nextOn: DAY, was: DAY }],
       ['POST', '/api/portal/outreach/repeats/:id/skip', { nextOn: DAY }],
       ['DELETE', '/api/portal/outreach/repeats/:id'],
       ['GET', '/api/portal/messages/:id'],

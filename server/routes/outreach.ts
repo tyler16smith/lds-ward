@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { listInput, listTestInput, skipInput } from '../../shared/inputs.ts'
+import { listInput, listTestInput, repeatInput, skipInput } from '../../shared/inputs.ts'
 import { presidencyOf } from '../../shared/permissions.ts'
-import { canSendList, fillIn, hasBooked, LIST_HOURS, nextRepeat, whoGetsRepeat } from '../../shared/outreach.ts'
+import { canSendList, fillIn, hasBooked, LIST_HOURS, repeatStart, whoGetsRepeat, whyNotNextOn } from '../../shared/outreach.ts'
 import { NO_TEXT_REASONS, whyNoText } from '../../shared/texting.ts'
 import { wardToday } from '../../shared/time.ts'
 import { db, rowsOf } from '../db.ts'
@@ -78,9 +78,9 @@ async function repeatsFor(ward: Ward, presidency: Presidency) {
   const directories = new Map(await Promise.all(owners.map(async (owner) => [owner, await directoryOf(ward, owner)] as const)))
   return rows.map(({ repeat, ...names }) => {
     const { people, groups } = directories.get(repeat.organization)!
-    const { id, body, audience, months, nextOn } = repeat
+    const { id, body, audience, months, week, startsOn, nextOn } = repeat
     return {
-      ...{ id, body, audience, months, nextOn },
+      ...{ id, body, audience, months, week, startsOn, nextOn },
       ...names,
       afterNext: dateAfter(repeat),
       people: whoGetsRepeat(people, groups, repeat.rule, repeat.typeId).length,
@@ -96,6 +96,27 @@ const typeById = async (ward: Ward, id: number, presidency: Presidency) =>
 
 function mustBeOn(ward: Ward) {
   if (textingMode(ward) === 'off') throw unavailable('Texting isn’t set up yet.')
+}
+
+/** What the page needs to write a list for the bishopric, or for a presidency. */
+async function directoryFor(ward: Ward, presidency: Presidency) {
+  const [directory, types, site] = await Promise.all([
+    directoryOf(ward, presidency),
+    db
+      .select({ id: appointmentTypes.id, slug: appointmentTypes.slug, name: appointmentTypes.name })
+      .from(appointmentTypes)
+      .where(ownTypes(ward, presidency))
+      .orderBy(asc(appointmentTypes.id)),
+    settingsOf(ward),
+  ])
+  return {
+    mode: textingMode(ward),
+    wardName: site.wardName,
+    linkStart: inviteLink(ward, ''),
+    tokenLength: INVITE_LENGTH,
+    types,
+    ...directory,
+  }
 }
 
 export function registerOutreachRoutes(app: Hono) {
@@ -134,24 +155,7 @@ export function registerOutreachRoutes(app: Hono) {
 
   // Before the route with an :id, which would also match this path.
   leaderRoute(app, 'GET /api/portal/outreach/people', 'messages', {}, async ({ user, ward }) => {
-    const presidency = presidencyOf(user.role)
-    const [directory, types, site] = await Promise.all([
-      directoryOf(ward, presidency),
-      db
-        .select({ id: appointmentTypes.id, slug: appointmentTypes.slug, name: appointmentTypes.name })
-        .from(appointmentTypes)
-        .where(ownTypes(ward, presidency))
-        .orderBy(asc(appointmentTypes.id)),
-      settingsOf(ward),
-    ])
-    return {
-      mode: textingMode(ward),
-      wardName: site.wardName,
-      linkStart: inviteLink(ward, ''),
-      tokenLength: INVITE_LENGTH,
-      types,
-      ...directory,
-    }
+    return directoryFor(ward, presidencyOf(user.role))
   })
 
   leaderRoute(app, 'GET /api/portal/outreach/:id', 'messages', {}, async ({ id, user, ward }) => {
@@ -169,6 +173,8 @@ export function registerOutreachRoutes(app: Hono) {
     const { repeat } = body
     if (repeat?.notBooked) await typeById(ward, repeat.notBooked, presidency)
     const today = wardToday()
+    const badDate = repeat && whyNotNextOn(repeat.nextOn, repeat.week, today)
+    if (badDate) throw badRequest(badDate)
     const chosen = chosenMembers(ward, presidency, body.memberIds)
     // One statement, so a list is never saved without its people, or its repeat saved twice.
     const result = await db.execute(sql`
@@ -181,19 +187,20 @@ export function registerOutreachRoutes(app: Hono) {
         INSERT INTO outreach_recipients (ward_id, outreach_id, member_id, token)
         SELECT m.ward_id, list.id, m.id, c.token FROM list, ${chosen} ORDER BY m.name, m.id
       ), repeats AS (
-        INSERT INTO outreach_repeats (ward_id, body, type_id, audience, rule, months, starts_on, next_on, created_by, organization)
-        SELECT ward_id, body, type_id, r.audience, r.rule, r.months, r.starts_on, r.next_on, created_by, organization
+        INSERT INTO outreach_repeats (ward_id, body, type_id, audience, rule, months, week, starts_on, next_on, created_by, organization)
+        SELECT ward_id, body, type_id, r.audience, r.rule, r.months, r.week, r.starts_on, r.next_on, created_by, organization
         FROM list, jsonb_to_record(${JSON.stringify(
           repeat
             ? {
                 audience: repeat.audience,
                 rule: { who: repeat.who, changed: repeat.changed, notBooked: repeat.notBooked, withinDays: repeat.withinDays },
                 months: repeat.months,
-                starts_on: today,
-                next_on: nextRepeat(today, repeat.months, today),
+                week: repeat.week,
+                starts_on: repeatStart(today, repeat.months, repeat.week, repeat.nextOn),
+                next_on: repeat.nextOn,
               }
             : {},
-        )}::text::jsonb) AS r(audience text, rule jsonb, months int, starts_on date, next_on date)
+        )}::text::jsonb) AS r(audience text, rule jsonb, months int, week int, starts_on date, next_on date)
         WHERE r.months IS NOT NULL
       )
       SELECT id FROM list
@@ -257,6 +264,37 @@ export function registerOutreachRoutes(app: Hono) {
       .where(inWard(outreachRepeats, ward, eq(outreachRepeats.id, id), eq(outreachRepeats.nextOn, body.nextOn)))
       .returning({ id: outreachRepeats.id })
     if (!skipped) throw conflict('The next date already changed. Reload the page to see it.')
+    return ok
+  })
+
+  leaderRoute(app, 'GET /api/portal/outreach/repeats/:id', 'messages', {}, async ({ id: repeatId, user, ward }) => {
+    const repeat = await repeatById(ward, repeatId, presidencyOf(user.role))
+    const { id, body, typeId, rule, months, week, startsOn, nextOn, organization } = repeat
+    return {
+      repeat: { id, body, typeId, rule, months, week, startsOn, nextOn, organization },
+      directory: await directoryFor(ward, organization),
+    }
+  })
+
+  leaderRoute(app, 'PUT /api/portal/outreach/repeats/:id', 'messages', { input: repeatInput }, async ({ id, body: input, user, ward }) => {
+    const { startsOn, organization } = await repeatById(ward, id, presidencyOf(user.role))
+    const { body, typeId, audience, who, changed, notBooked, withinDays, months, week, nextOn, was } = input
+    // It still goes out for the same presidency, so it keeps to that one's appointment types.
+    if (typeId) await typeById(ward, typeId, organization)
+    if (notBooked) await typeById(ward, notBooked, organization)
+    const badDate = whyNotNextOn(nextOn, week, wardToday())
+    if (badDate) throw badRequest(badDate)
+    const [saved] = await db
+      .update(outreachRepeats)
+      .set({
+        ...{ body, audience, months, week, nextOn },
+        typeId: typeId ?? null,
+        rule: { who, changed, notBooked, withinDays },
+        startsOn: repeatStart(startsOn, months, week, nextOn),
+      })
+      .where(inWard(outreachRepeats, ward, eq(outreachRepeats.id, id), eq(outreachRepeats.nextOn, was)))
+      .returning({ id: outreachRepeats.id })
+    if (!saved) throw conflict('The next date already changed. Reload the page to see it.')
     return ok
   })
 

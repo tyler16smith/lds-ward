@@ -168,6 +168,8 @@ const withIds: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'POST /api/portal/outreach/:id/continue': () => undefined,
   'POST /api/portal/outreach/:id/stop': () => undefined,
   'POST /api/portal/outreach/repeats/:id/skip': () => ({ nextOn: DAY }),
+  'GET /api/portal/outreach/repeats/:id': () => undefined,
+  'PUT /api/portal/outreach/repeats/:id': () => ({ body: 'Hi', audience: 'All', who: 'all', changed: [], notBooked: null, withinDays: 0, months: 1, week: null, nextOn: DAY, was: DAY }),
   'DELETE /api/portal/outreach/repeats/:id': () => undefined,
   'PUT /api/portal/schedules/:id': () => ({ takesAppointments: true, breakMinutes: 5, hours: [{ weekday: 1, starts: '10:00', ends: '11:00' }] }),
   'POST /api/portal/schedules/:id/changes': () => ({ date: DAY, kind: 'closed' }),
