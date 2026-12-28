@@ -157,8 +157,8 @@ Texts aren't private enough for confessions or personal details. The first text 
 
 **Text a list** is one page with three parts:
 
-1. **Who:** Everyone, Elders Quorum, Relief Society, men, women, a home evening group, or picked names. Then narrow by "hasn't booked [type] since [date]." It shows the count and names, and lists who is left out and why: no number, no consent or opted out.
-2. **What:** a template for each appointment type (`templateFor()` in `shared/outreach.ts`) fills in the message and what the link is for, without saying what the appointment is about. The leader can change the message, with `{first name}` and `{booking link}`. A preview shows a real recipient's version, its length, and how many texts it counts as. Emoji and curly quotes cut a text from 160 characters to 70, so the page points them out and offers to replace the quotes.
+1. **Who:** first, the one choice of what to invite them to book, or just a message. It fills in the message, sets what the link is for, and leaves out anyone who booked one of those since a date. Clearing the date texts them too. Then who: Everyone, Elders Quorum, Relief Society, men, women, a home evening group, or picked names. It shows the count and names, and lists who is left out and why: no number, no consent or opted out.
+2. **What:** a template for each appointment type (`templateFor()` in `shared/outreach.ts`) fills in the message, without saying what the appointment is about. The leader can change the message, with `{first name}` and `{booking link}`. A preview shows a real recipient's version, its length, and how many texts it counts as. Emoji and curly quotes cut a text from 160 characters to 70, so the page points them out and offers to replace the quotes.
 3. **Send:** a test to yourself, then a confirmation naming the count: "Text 64 people now?"
 
 Rules:

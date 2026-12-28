@@ -93,29 +93,47 @@ function ModeNote({ mode }: { mode: TextingMode }) {
 
 // Writing one
 
-/** What a new list starts with. */
-type Draft = { who: string; picked: number[]; body: string; typeId: string; followUpTo?: string }
+/**
+ * What a list starts with. `typeId` is the one choice of what it's about: the message, what the link books, and who has
+ * already booked. An empty `since` texts those who booked too.
+ */
+type Draft = { who: string; picked: number[]; body: string; typeId: string; since: string; followUpTo?: string }
 
-const newDraft = (role: Role): Draft => {
-  const presidency = presidencyOf(role)
-  const leader = presidency ? `the ${ORGANIZATION_LABELS[presidency]} presidency` : 'the bishopric'
+/** How far back a new list looks for people who already booked. */
+const LOOK_BACK_DAYS = 180
+const usualSince = () => addDays(wardToday(pretend?.now()), -LOOK_BACK_DAYS)
+
+/** A plain message, or the template for a type in the address, like ?new=1&type=tithing. */
+function firstDraft(role: Role, { types }: Directory, slug: string | null): Draft {
+  const type = types.find((t) => t.slug === slug)
   return {
     who: 'all',
     picked: [],
-    body: `Hi ${FIRST_NAME}, it's time to meet with a member of ${leader}. Choose a time here: ${BOOKING_LINK}`,
-    typeId: '',
+    body: type ? templateFor(type.slug, presidencyOf(role)) : '',
+    typeId: String(type?.id ?? ''),
+    since: usualSince(),
   }
 }
+
+/** A repeating list as it was saved. */
+const savedDraft = ({ rule, body, typeId }: Editing): Draft => ({
+  who: rule.who,
+  picked: rule.changed,
+  body,
+  typeId: String(typeId ?? rule.notBooked ?? ''),
+  since: rule.notBooked === null ? '' : addDays(wardToday(pretend?.now()), -rule.withinDays),
+})
 
 const FOLLOW_UP = 'Haven’t booked yet: '
 const AGAIN = 'Texted again: '
 
 /** The same message, to those who haven't booked. */
-const againDraft = ({ recipients, body, typeId, audience }: Results): Draft => ({
+const againDraft = ({ recipients, body, typeId, audience, createdAt }: Results): Draft => ({
   who: 'picked',
   picked: recipients.filter((r) => !r.booked).map((r) => r.memberId),
   body,
   typeId: String(typeId ?? ''),
+  since: typeId === null ? usualSince() : wardToday(new Date(createdAt)),
   followUpTo: (typeId === null ? AGAIN : FOLLOW_UP) + audience.replace(FOLLOW_UP, '').replace(AGAIN, ''),
 })
 
@@ -148,9 +166,6 @@ function NoTimesWarning({ slug, fix = 'Add hours under Schedules before you send
   if (!data || data.times.length > 0) return null
   return <Notice tone="error">Nobody has open times for this right now. {fix}</Notice>
 }
-
-/** As wide as one column of the two under Who. */
-const halfWidth = 'sm:w-[calc(50%-0.5rem)]'
 
 /** The menus' values. `day` is kept apart from the date, so it's still there while a new date is being typed. */
 type When = { months: string; day: string; week: number | null; nextOn: string }
@@ -259,13 +274,12 @@ function Compose({
   const [who, setWho] = useState(draft.who)
   // The people whose box was changed: added when picking names, left out otherwise.
   const [changed, setChanged] = useState(() => new Set(draft.picked))
-  const [notBooked, setNotBooked] = useState(String(editing?.rule.notBooked ?? ''))
-  const [since, setSince] = useState(() => addDays(wardToday(), -(editing?.rule.notBooked ? editing.rule.withinDays : 180)))
+  const [since, setSince] = useState(draft.since)
   const [search, setSearch] = useState('')
   const [body, setBody] = useState(draft.body)
   const [typeId, setTypeId] = useState(draft.typeId)
   // What a template took the place of, so it can be brought back.
-  const [replaced, setReplaced] = useState<{ body: string; typeId: string } | null>(null)
+  const [replaced, setReplaced] = useState<string | null>(null)
   const [tester, setTester] = useState(() => {
     const me = directory.people.find((p) => !p.blocked && sameName(p.name, userName))
     return me ? String(me.id) : ''
@@ -293,9 +307,9 @@ function Compose({
     ...groups.map((g) => ({ value: `group:${g.id}`, label: g.name })),
     { value: 'picked', label: 'Pick names' },
   ]
-  const narrowBy = types.find((t) => String(t.id) === notBooked)
+  const about = types.find((t) => String(t.id) === typeId)
   const group = directory.people.filter((p) => inGroup(p, who, groups))
-  const matching = group.filter((p) => !narrowBy || !since || !hasBooked(p, narrowBy.id, wardInstant(since, '00:00')))
+  const matching = group.filter((p) => !about || !since || !hasBooked(p, about.id, wardInstant(since, '00:00')))
   const canText = matching.filter((p) => !p.blocked)
   const chosen = canText.filter((p) => isChosen(p.id, who, changed))
   const shown = canText.filter((p) => p.name.toLowerCase().includes(search.trim().toLowerCase()))
@@ -310,11 +324,12 @@ function Compose({
   ]
     .filter(Boolean)
     .join(', ')
-  const audience = describe(narrowBy && since && `no ${narrowBy.name} since ${longDate(since)}`)
+  const isFollowUp = Boolean(draft.followUpTo) && who === 'picked'
+  const audience = describe(!isFollowUp && about && since && `no ${about.name} since ${longDate(since)}`)
 
   // What
   const linked = hasBookingLink(body)
-  const type = linked ? types.find((t) => String(t.id) === typeId) : undefined
+  const type = linked ? about : undefined
   const link = linkStart + 'x'.repeat(tokenLength)
   const example = chosen[0]
   const sizes = chosen.map((p) => measure(previewFor(body, p, { wardName, organization: presidency, link })))
@@ -322,15 +337,19 @@ function Compose({
   const written = measure(fillIn(body, { name: 'Sam', link }))
   const plain = plainPunctuation(body)
 
-  const template = types.find((t) => String(t.id) === typeId && templateFor(t.slug, presidency) === body)
-  const isEdited = body.trim() !== '' && !template && body !== newDraft(role).body
+  const suggested = about ? templateFor(about.slug, presidency) : ''
 
-  function applyTemplate(value: string) {
-    // The menu also reports a choice that was already on, which mustn't erase anything.
-    if (value === String(template?.id ?? '')) return
+  /** Puts in the message for a type, keeping what a leader wrote so it can come back. */
+  function fillFor(value: string) {
     const next = types.find((t) => String(t.id) === value)
-    if (isEdited) setReplaced({ body, typeId })
+    if (body.trim() && body !== suggested) setReplaced(body)
     setBody(next ? templateFor(next.slug, presidency) : '')
+  }
+
+  function chooseType(value: string) {
+    // The menu also reports a choice that was already on, which mustn't erase anything.
+    if (value === typeId) return
+    fillFor(value)
     setTypeId(value)
   }
 
@@ -343,9 +362,9 @@ function Compose({
   // Repeat
   const months = REPEAT_MONTHS.find((m) => String(m) === repeat.months)
   // A date would fall behind, so each time looks back the same number of days.
-  const withinDays = narrowBy && since ? Math.max(0, daysBetween(since, wardToday())) : 0
-  const lookBack = narrowBy && since && `no ${narrowBy.name} in the last ${withinDays} days`
   const today = wardToday(pretend?.now())
+  const withinDays = about && since ? Math.max(0, daysBetween(since, today)) : 0
+  const lookBack = about && since && `no ${about.name} in the last ${withinDays} days`
   const { week, nextOn } = repeat
   const dateProblem = months ? whyNotNextOn(nextOn, week, today) : null
   const repeatHint = months
@@ -361,7 +380,7 @@ function Compose({
     : unknown.length > 0
       ? `We can’t fill in ${unknown.join(', ')}. Use ${FIRST_NAME} or ${BOOKING_LINK}.`
       : linked && !type
-        ? 'Choose what the booking link is for.'
+        ? 'Choose what to invite them to book, or take out the booking link.'
         : null
   const problem = editing
     ? (who === 'picked' && changed.size === 0 && 'Choose at least one person.') || messageProblem || dateProblem
@@ -370,7 +389,7 @@ function Compose({
   const settings = months && {
     ...{ months, week, nextOn, who, withinDays },
     changed: [...changed],
-    notBooked: narrowBy && since ? narrowBy.id : null,
+    notBooked: about && since ? about.id : null,
     audience: describe(lookBack),
   }
 
@@ -405,6 +424,13 @@ function Compose({
         <h2 className="text-2xl">Who</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <Select
+            label="Invite them to book"
+            value={typeId}
+            options={[{ value: '', label: 'Nothing, just a message' }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
+            onChange={chooseType}
+            hint={types.length === 0 ? 'Nobody holds an appointment type yet. The bishopric or a secretary can add one under Schedules.' : undefined}
+          />
+          <Select
             label="Text"
             value={who}
             options={whoOptions}
@@ -413,19 +439,15 @@ function Compose({
               setChanged(new Set())
             }}
           />
-          <Select
-            label="Only those who haven’t booked"
-            className="sm:col-start-1"
-            value={notBooked}
-            options={[{ value: '', label: 'N/A' }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
-            onChange={(value) => {
-              setNotBooked(value)
-              if (!value || typeId) return
-              if (isEdited) setTypeId(value)
-              else applyTemplate(value)
-            }}
-          />
-          {narrowBy && <TextField label="Since" type="date" value={since} onChange={(e) => setSince(e.target.value)} required />}
+          {about && (
+            <TextField
+              label="Leave out anyone who booked since"
+              type="date"
+              value={since}
+              onChange={(e) => setSince(e.target.value)}
+              hint={since ? 'Clear the date to text them too.' : 'With no date, people who already booked get a text too.'}
+            />
+          )}
         </div>
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -479,31 +501,6 @@ function Compose({
 
       <Card className="grid gap-4">
         <h2 className="text-2xl">Message</h2>
-        {types.length > 0 && (
-          <div>
-            <Select
-              className={halfWidth}
-              label="Template"
-              value={template ? String(template.id) : ''}
-              options={[{ value: '', label: 'My own message' }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
-              onChange={applyTemplate}
-              hint="Fills in the message and what the booking link is for. You can change both."
-            />
-            {replaced && (
-              <Button
-                variant="ghost"
-                className="mt-1 -ml-3"
-                onClick={() => {
-                  setBody(replaced.body)
-                  setTypeId(replaced.typeId)
-                  setReplaced(null)
-                }}
-              >
-                Bring back what I wrote
-              </Button>
-            )}
-          </div>
-        )}
         <div>
           <TextArea
             ref={box}
@@ -519,21 +516,31 @@ function Compose({
             <Button variant="chip" onClick={() => insert(FIRST_NAME)}>
               Add first name
             </Button>
-            <Button variant="chip" onClick={() => insert(BOOKING_LINK)}>
-              Add booking link
-            </Button>
+            {about && (
+              <Button variant="chip" onClick={() => insert(BOOKING_LINK)}>
+                Add booking link
+              </Button>
+            )}
+            {replaced !== null ? (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setBody(replaced)
+                  setReplaced(null)
+                }}
+              >
+                Bring back what I wrote
+              </Button>
+            ) : (
+              about &&
+              body !== suggested && (
+                <Button variant="ghost" onClick={() => fillFor(typeId)}>
+                  Use the suggested message
+                </Button>
+              )
+            )}
           </div>
         </div>
-        {linked && (
-          <Select
-            className={halfWidth}
-            label="The booking link is for"
-            value={typeId}
-            options={[{ value: '', label: 'Choose one' }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
-            onChange={setTypeId}
-            hint={types.length === 0 ? 'Nobody holds an appointment type yet. The bishopric or a secretary can add one under Schedules.' : undefined}
-          />
-        )}
         {type && <NoTimesWarning key={type.slug} slug={type.slug} />}
         {body.trim() && (
           <div>
@@ -660,13 +667,6 @@ function ComposeSkeleton({ last = 'Send' }: { last?: string }) {
 
 const back = { to: '/portal/outreach', label: 'All lists' }
 
-/** The first message, or the template for a type in the address, like ?new=1&type=tithing. */
-function firstDraft(role: Role, { types }: Directory, slug: string | null): Draft {
-  const type = types.find((t) => t.slug === slug)
-  const draft = newDraft(role)
-  return type ? { ...draft, body: templateFor(type.slug, presidencyOf(role)), typeId: String(type.id) } : draft
-}
-
 function NewList({
   userName,
   role,
@@ -696,7 +696,7 @@ function EditRepeat({ id, userName, role, onSaved }: { id: number; userName: str
         {({ repeat, directory }) => (
           <Compose
             directory={directory}
-            draft={{ who: repeat.rule.who, picked: repeat.rule.changed, body: repeat.body, typeId: String(repeat.typeId ?? '') }}
+            draft={savedDraft(repeat)}
             editing={repeat}
             userName={userName}
             role={role}
