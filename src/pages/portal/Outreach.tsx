@@ -417,7 +417,7 @@ function Compose({
             label="Only those who haven’t booked"
             className="sm:col-start-1"
             value={notBooked}
-            options={[{ value: '', label: 'Don’t check' }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
+            options={[{ value: '', label: 'N/A' }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
             onChange={(value) => {
               setNotBooked(value)
               if (!value || typeId) return

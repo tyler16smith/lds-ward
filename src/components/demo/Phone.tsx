@@ -1,5 +1,5 @@
 import { BatteryFull, ChevronLeft, Lock, MessageSquare, SignalHigh, Wifi } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { sayTime, wardToday } from '../../../shared/time.ts'
 import ChangeAppointmentPage from '../../pages/ChangeAppointmentPage'
@@ -8,6 +8,7 @@ import { formatDate } from '../../lib/dates'
 import { DEMO_WARD, type DemoText } from '../../lib/demoWard'
 import { useFit } from '../../lib/useFit'
 import { Button, Notice, Page } from '../ui'
+import { DialogHostContext } from '../ui/dialogHost'
 
 /** An iPhone's size, with its frame. Keep the classes at the bottom of this file the same. */
 const SIZE = { width: 402, height: 830 }
@@ -107,12 +108,14 @@ function Elsewhere({ onBack }: { onBack: () => void }) {
 
 /** The real pages a member sees, with a router of their own. */
 function Browser({ url, booked, onBack }: { url: string; booked: boolean; onBack: () => void }) {
-  const { host, pathname, search, hash } = new URL(url)
-  const screen = useRef<HTMLDivElement>(null)
+  const { host: site, pathname, search, hash } = new URL(url)
+  const [screen, setScreen] = useState<HTMLElement | null>(null)
+  const [layer, setLayer] = useState<HTMLElement | null>(null)
+  const host = useMemo(() => (screen && layer ? { page: screen, layer } : null), [screen, layer])
   // The page asks the window to go to the top after booking, but here the window is the phone.
   useEffect(() => {
-    screen.current?.scrollTo(0, 0)
-  }, [booked])
+    screen?.scrollTo(0, 0)
+  }, [screen, booked])
   return (
     <>
       <div className="flex items-center gap-1 border-b border-edge px-2 pb-2">
@@ -122,17 +125,23 @@ function Browser({ url, booked, onBack }: { url: string; booked: boolean; onBack
         </Button>
         <p className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 text-sm">
           <Lock aria-hidden className="size-3 shrink-0" />
-          <span className="truncate">{host}</span>
+          <span className="truncate">{site}</span>
         </p>
       </div>
-      <div ref={screen} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [&_main:not([data-compact])_h1]:text-3xl [&_main]:px-4">
-        <MemoryRouter basename={`/${DEMO_WARD.slug}`} initialEntries={[pathname + search + hash]}>
-          <Routes>
-            <Route path="/b/:token" element={<InvitePage />} />
-            <Route path="/appt/change" element={<ChangeAppointmentPage />} />
-            <Route path="*" element={<Elsewhere onBack={onBack} />} />
-          </Routes>
-        </MemoryRouter>
+      <div className="relative isolate min-h-0 flex-1 overflow-clip">
+        <div ref={setScreen} className="h-full overflow-y-auto overscroll-contain [&_main:not([data-compact])_h1]:text-3xl [&_main]:px-4">
+          <DialogHostContext value={host}>
+            <MemoryRouter basename={`/${DEMO_WARD.slug}`} initialEntries={[pathname + search + hash]}>
+              <Routes>
+                <Route path="/b/:token" element={<InvitePage />} />
+                <Route path="/appt/change" element={<ChangeAppointmentPage />} />
+                <Route path="*" element={<Elsewhere onBack={onBack} />} />
+              </Routes>
+            </MemoryRouter>
+          </DialogHostContext>
+        </div>
+        {/* Side panels and questions open here, over the page and not the whole window. */}
+        <div ref={setLayer} className="pointer-events-none absolute inset-0" />
       </div>
     </>
   )
