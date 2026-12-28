@@ -97,7 +97,7 @@ DATABASE_URL='postgresql://...' PORTAL_ADMIN_EMAIL='...' PORTAL_ADMIN_EMAIL_2='.
 The real site is still on Vercel. The same code also runs as a Cloudflare Worker, and `specs/cloudflare-and-texting.md` has the plan for switching.
 
 - `npm run worker` runs the built site in Cloudflare's runtime on your computer, with the database in `.env`.
-- `npm run worker:preview` runs every check, then puts a copy on the internet. It needs its own database with made-up people: `npx wrangler secret put DATABASE_URL --env preview`. It never texts anyone or changes a real calendar.
+- `npm run worker:preview` runs every check, then puts a copy on the internet. It needs its own database with made-up people: `npx wrangler secret put DATABASE_URL --env preview`. It never texts anyone or changes a real calendar. Set the secret before the first deploy, because the code connects to the database as it starts.
 
 It needs the Workers Paid plan, because checking a password takes more time than the free plan allows. Photos go in R2.
 

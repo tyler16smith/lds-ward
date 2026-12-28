@@ -15,12 +15,16 @@
     "not_found_handling": "none"
   },
   "observability": { "enabled": true },
+  // The real site only answers at its own address. Old versions don't get one either.
+  "workers_dev": false,
+  "preview_urls": false,
   // `npx wrangler dev` uses this part. It has no SITE_STAGE when deployed by mistake without --env, so it refuses to run.
   "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "lds-ward-preview-photos" }],
   "env": {
     // Made-up data only. Never give it the real database.
     "preview": {
       "name": "lds-ward-preview",
+      "workers_dev": true,
       "vars": { "SITE_STAGE": "preview" },
       "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "lds-ward-preview-photos" }]
     }
