@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm'
 import type { SessionUser } from '../shared/contract.ts'
 import { firstName } from '../shared/outreach.ts'
 import { can, presidencyOf, ROLES } from '../shared/permissions.ts'
@@ -9,18 +9,20 @@ import {
   isQuickAnswer,
   moreAlertsText,
   NO_TEXT_REASONS,
+  numberFor,
   toMobile,
   wrongWayText,
+  type NumberGroup,
   type Organization,
 } from '../shared/texting.ts'
 import { db } from './db.ts'
 import { conflict, unavailable } from './http.ts'
 import type { Presidency } from './presidency.ts'
 import { limit } from './rate-limit.ts'
-import { appointments, members, portalUsers, textMessages, textReads, textThreads } from './schema.ts'
+import { appointments, members, portalUsers, textMessages, textReads, textThreads, wards } from './schema.ts'
 import { isOptedOut } from './texting.ts'
-import { cancelText, canText, createText, isReal, textingMode, whyNotInTest } from './twilio.ts'
-import { inWard, settingsOf, wardUrl, type Ward } from './ward.ts'
+import { canText, isReal, sendSms, textingMode, whyNotInTest } from './sms.ts'
+import { inWard, settingsOf, wardColumns, wardUrl, type Ward } from './ward.ts'
 
 /**
  * Texts a leader when someone replies. An alert says who, never what they wrote, and links to the conversation.
@@ -28,9 +30,8 @@ import { inWard, settingsOf, wardUrl, type Ward } from './ward.ts'
  * gets one alert now and one more later for the rest.
  */
 
-/** At least this long between two alerts to one leader. Twilio can't schedule a text less than 15 minutes ahead. */
+/** At least this long between two alerts to one leader. */
 const APART_MINUTES = 30
-const SOONEST_MINUTES = 16
 /** How long a text from a leader is taken as an answer to their last alert. */
 const ANSWER_DAYS = 7
 
@@ -38,6 +39,10 @@ const isUser = (ward: Ward, id: number) => inWard(portalUsers, ward, eq(portalUs
 /** Accounts that share a backup: one presidency's, or everyone who isn't in one. */
 const inGroupOf = (presidency: Presidency) =>
   inArray(portalUsers.role, ([...ROLES, 'site_owner'] as const).filter((role) => can(role, 'messages') && presidencyOf(role) === presidency))
+
+/** An alert comes from the leader's own group's number, so an answer to it comes back there. */
+const sendAlert = (ward: Ward, role: SessionUser['role'], to: string, body: string) =>
+  sendSms({ ward, group: numberFor(presidencyOf(role)), to, body, key: crypto.randomUUID() })
 
 // Their own settings
 
@@ -64,7 +69,7 @@ export async function myAlerts(ward: Ward, user: Pick<SessionUser, 'id' | 'role'
     mode: textingMode(ward),
     mobile: me.alertMobile,
     on: me.alertsOkAt !== null,
-    stopped: me.alertMobile !== null && (await isOptedOut(ward, me.alertMobile)),
+    stopped: me.alertMobile !== null && (await isOptedOut(numberFor(presidencyOf(user.role)), me.alertMobile)),
     backup: me.alertBackup,
     otherBackup: other?.name ?? null,
   }
@@ -75,15 +80,16 @@ export async function saveAlerts(ward: Ward, user: Pick<SessionUser, 'id' | 'rol
   if (textingMode(ward) === 'off') throw unavailable('Texting isn’t set up yet.')
   const mobile = toMobile(input.phone)!
   if (whyNotInTest(ward, mobile)) throw conflict(`We can’t text you: ${NO_TEXT_REASONS.testing}.`)
-  if (await isOptedOut(ward, mobile)) {
-    throw conflict('That number replied STOP to the ward. Text START to the ward’s number from it, then try again.')
+  const group = numberFor(presidencyOf(user.role))
+  if (await isOptedOut(group, mobile)) {
+    throw conflict('That number replied STOP to us. Text START to the same number from it, then try again.')
   }
   const [me] = await db.select().from(portalUsers).where(isUser(ward, user.id))
   if ((!me.alertsOkAt || me.alertMobile !== mobile) && isReal(mobile)) {
     await limit('alerts-on', String(user.id), { max: 5, minutes: 60 })
     const { wardName } = await settingsOf(ward)
-    const { ok } = await createText({ to: mobile, body: alertsOnText(wardName), sendAt: null })
-    if (!ok) throw unavailable('We couldn’t text that number. Check it and try again.')
+    const { answer } = await sendAlert(ward, user.role, mobile, alertsOnText(wardName, group))
+    if (answer !== 'accepted') throw unavailable('We couldn’t text that number. Check it and try again.')
   }
   await db
     .update(portalUsers)
@@ -99,13 +105,10 @@ export async function saveAlerts(ward: Ward, user: Pick<SessionUser, 'id' | 'rol
 }
 
 export async function turnOffAlerts(ward: Ward, userId: number) {
-  const [me] = await db.select().from(portalUsers).where(isUser(ward, userId))
   await db
     .update(portalUsers)
-    .set({ alertMobile: null, alertsOkAt: null, alertBackup: false, alertedAt: null, alertSid: null })
+    .set({ alertMobile: null, alertsOkAt: null, alertBackup: false, alertedAt: null, alertWaiting: false })
     .where(isUser(ward, userId))
-  // Twilio refuses if it already went, which is fine.
-  if (me.alertSid) await cancelText(me.alertSid)
 }
 
 // Alerting
@@ -118,12 +121,10 @@ export type Reply = {
   organization: Organization | null
   /** Our text they were answering, if there was one. */
   answering: number | null
-  /** More than one group had texted them. */
-  unclear: boolean
 }
 
 /** Who hears about a reply: whoever wrote the text it answers, or whose appointment that was about, or their group's backup. */
-async function whoHears(ward: Ward, from: string, { organization, unclear }: Reply, answered?: { authorId: number | null; leaderId: number | null }) {
+async function whoHears(ward: Ward, from: string, { organization }: Reply, answered?: { authorId: number | null; leaderId: number | null }) {
   const accounts = await db
     .select()
     .from(portalUsers)
@@ -135,13 +136,13 @@ async function whoHears(ward: Ward, from: string, { organization, unclear }: Rep
     able.find((a) => a.id === answered?.authorId) ??
     (answered?.leaderId ? able.find((a) => a.leaderId === answered.leaderId) : undefined)
   const backup = able.find((a) => a.alertBackup)
-  const user = unclear ? (backup ?? sender) : (sender ?? backup)
-  return user && { user, toThem: !unclear && user === sender }
+  const user = sender ?? backup
+  return user && { user, toThem: user === sender }
 }
 
 /**
  * Tells one leader about a reply. It never throws, because the reply is saved whether or not anyone is told,
- * and Twilio only needs to know we have it.
+ * and Bird only needs to know we have it.
  */
 export async function alertLeader(ward: Ward, from: string, reply: Reply & { body: string; pictures: number }) {
   try {
@@ -157,7 +158,7 @@ export async function alertLeader(ward: Ward, from: string, reply: Reply & { bod
     if (!found) return
     const { user, toThem } = found
     const mobile = user.alertMobile!
-    if (!canText(ward, mobile) || (await isOptedOut(ward, mobile))) return
+    if (!canText(ward, mobile) || (await isOptedOut(numberFor(presidencyOf(user.role)), mobile))) return
 
     // Both of these are claimed in one statement each, so replies that arrive together send one alert.
     const claimed = await db
@@ -174,64 +175,70 @@ export async function alertLeader(ward: Ward, from: string, reply: Reply & { bod
       .update(portalUsers)
       .set({
         alertedAt: sql`CASE WHEN ${portalUsers.alertedAt} > now() - make_interval(mins => ${APART_MINUTES}::int)
-          THEN GREATEST(now() + make_interval(mins => ${SOONEST_MINUTES}::int), ${portalUsers.alertedAt} + make_interval(mins => ${APART_MINUTES}::int))
-          ELSE now() END`,
-        alertSid: null,
+          THEN ${portalUsers.alertedAt} + make_interval(mins => ${APART_MINUTES}::int) ELSE now() END`,
+        alertWaiting: sql`COALESCE(${portalUsers.alertedAt} > now() - make_interval(mins => ${APART_MINUTES}::int), false)`,
       })
       // One that's still to come covers this reply too.
-      .where(and(isUser(ward, user.id), sql`(${portalUsers.alertedAt} IS NULL OR ${portalUsers.alertedAt} <= now())`))
-      .returning({ at: portalUsers.alertedAt, later: sql<boolean>`${portalUsers.alertedAt} > now()` })
-    if (!turn || !isReal(mobile)) return
+      // Unless it's an hour late, so a job that isn't running can't silence alerts for good.
+      .where(and(isUser(ward, user.id), sql`(NOT ${portalUsers.alertWaiting} OR ${portalUsers.alertedAt} < now() - interval '1 hour')`))
+      .returning({ later: portalUsers.alertWaiting })
+    // sendDueAlerts() sends a later one.
+    if (!turn || turn.later || !isReal(mobile)) return
 
-    if (turn.later) {
-      const { sid } = await createText({ to: mobile, body: moreAlertsText(wardUrl(ward, '/portal/messages')), sendAt: turn.at })
-      await db.update(portalUsers).set({ alertSid: sid }).where(isUser(ward, user.id))
-      return
-    }
     const [thread] = await db
       .select({ name: members.name })
       .from(textThreads)
       .leftJoin(members, eq(members.id, textThreads.memberId))
       .where(inWard(textThreads, ward, eq(textThreads.id, reply.threadId)))
     const who = thread?.name ? firstName(thread.name) : formatMobile(from)
-    const { ok, errorCode } = await createText({
-      to: mobile,
-      body: alertText(who, toThem, wardUrl(ward, `/portal/messages?thread=${reply.threadId}`)),
-      sendAt: null,
-    })
-    if (!ok) console.error(`Alert about text ${reply.id} not accepted: Twilio error ${errorCode ?? 'unknown'}`)
+    const link = wardUrl(ward, `/portal/messages?thread=${reply.threadId}`)
+    const { answer } = await sendAlert(ward, user.role, mobile, alertText(who, toThem, link))
+    if (answer !== 'accepted') console.error(`Alert about text ${reply.id} not accepted: ${answer}`)
   } catch (err) {
     console.error(`Alerting about text ${reply.id} failed: ${err instanceof Error ? err.name : 'unknown error'}`)
   }
 }
 
+/** Sends the alerts that waited their turn. Claiming them is one statement, so two runs never send the same one. */
+export async function sendDueAlerts() {
+  // Every ward's, because no leader is asking.
+  const due = await db
+    .update(portalUsers)
+    .set({ alertWaiting: false })
+    .from(wards)
+    .where(and(eq(wards.id, portalUsers.wardId), eq(portalUsers.alertWaiting, true), lte(portalUsers.alertedAt, sql`now()`), isNotNull(portalUsers.alertMobile)))
+    .returning({ mobile: portalUsers.alertMobile, role: portalUsers.role, ward: wardColumns })
+  let sent = 0
+  for (const { mobile, role, ward } of due) {
+    if (!mobile || !can(role, 'messages') || !canText(ward, mobile) || !isReal(mobile)) continue
+    if (await isOptedOut(numberFor(presidencyOf(role)), mobile)) continue
+    const { answer } = await sendAlert(ward, role, mobile, moreAlertsText(wardUrl(ward, '/portal/messages')))
+    if (answer === 'accepted') sent++
+    else console.error(`A waiting alert was not accepted: ${answer}`)
+  }
+  return sent
+}
+
 /** Once a leader has opened everything we'd tell them about, takes back an alert that hasn't gone yet. */
 export async function settleAlerts(ward: Ward, userId: number) {
-  const [me] = await db
-    .select({ sid: portalUsers.alertSid })
-    .from(portalUsers)
-    .where(and(isUser(ward, userId), sql`${portalUsers.alertedAt} > now()`))
-  if (!me?.sid) return
   const unopened = db
     .select({ id: textReads.userId })
     .from(textReads)
     .where(and(eq(textReads.userId, userId), gt(textReads.alertedMessageId, textReads.lastMessageId)))
-  const settled = await db
+  await db
     .update(portalUsers)
     // As if the last one went a while ago, so the next reply is told right away.
-    .set({ alertedAt: sql`now() - make_interval(mins => ${APART_MINUTES}::int)`, alertSid: null })
-    .where(and(isUser(ward, userId), eq(portalUsers.alertSid, me.sid), sql`NOT EXISTS (${unopened})`))
-    .returning({ id: portalUsers.id })
-  if (settled.length > 0) await cancelText(me.sid)
+    .set({ alertedAt: sql`now() - make_interval(mins => ${APART_MINUTES}::int)`, alertWaiting: false })
+    .where(and(isUser(ward, userId), eq(portalUsers.alertWaiting, true), sql`NOT EXISTS (${unopened})`))
 }
 
 /**
  * Whether this text is a leader answering an alert, which would otherwise look like a text to the ward.
- * It is if the last thing we sent them was an alert. `say` is what to tell them, or null after a "thanks".
+ * It is if the last thing this number sent them was an alert. `say` is what to tell them, or null after a "thanks".
  */
-export async function answeredAlert(ward: Ward, mobile: string, body: string | null) {
-  const [leader] = await db
-    .select({ id: portalUsers.id })
+export async function answeredAlert(ward: Ward, group: NumberGroup, mobile: string, body: string | null) {
+  const leaders = await db
+    .select({ role: portalUsers.role })
     .from(portalUsers)
     .where(
       inWard(
@@ -243,13 +250,12 @@ export async function answeredAlert(ward: Ward, mobile: string, body: string | n
         sql`NOT EXISTS (
           SELECT 1 FROM text_messages t JOIN text_threads h ON h.id = t.thread_id
           WHERE h.ward_id = ${ward.id} AND h.mobile = ${mobile} AND t.direction = 'out'
-            AND t.status NOT IN ('failed', 'cancelling', 'cancelled')
+            AND t.number_group = ${group} AND t.status NOT IN ('failed', 'waiting', 'cancelled')
             AND COALESCE(t.send_at, t.created_at) BETWEEN ${portalUsers.alertedAt} AND now()
         )`,
       ),
     )
-    .limit(1)
-  if (!leader) return null
+  if (!leaders.some(({ role }) => numberFor(presidencyOf(role)) === group)) return null
   if (body !== null && isQuickAnswer(body, null)) return { say: null }
   return { say: isReal(mobile) ? wrongWayText(wardUrl(ward, '/portal/messages')) : null }
 }

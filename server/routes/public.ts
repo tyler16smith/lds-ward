@@ -54,7 +54,7 @@ import {
 } from '../schema.ts'
 import { linkToken } from '../tokens.ts'
 import { appointmentChanged, memberWith } from '../texting.ts'
-import { offersTexts } from '../twilio.ts'
+import { offersTexts } from '../sms.ts'
 import { readUpload, saveUpload, wardOfUpload } from '../uploads.ts'
 import { inWard, settingsOf, wardAt, type Ward } from '../ward.ts'
 import { FIRST_WARD, manifestPath } from '../../shared/wards.ts'

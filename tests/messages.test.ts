@@ -1,102 +1,40 @@
 import { asc, eq } from 'drizzle-orm'
-import webhooks from 'twilio/lib/webhooks/webhooks.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../server/app.ts'
 import { db } from '../server/db.ts'
-import { appointments, appointmentTypeLeaders, appointmentTypes, heGroupMembers, heGroups, leaderHours, leaders, members, textMessages, textOptOuts, textThreads } from '../server/schema.ts'
-import { remindersFor, optOutIn, whyNotSent } from '../shared/texting.ts'
+import { appointments, appointmentTypeLeaders, appointmentTypes, heGroupMembers, heGroups, leaderHours, leaders, members, textMessages, textNumbers, textStops, textThreads } from '../server/schema.ts'
+import { keywordIn, remindersFor, whyNotSent } from '../shared/texting.ts'
 import { addDays, sayWhen, wardInstant, wardToday, weekday } from '../shared/time.ts'
 import { FIRST_WARD } from '../shared/wards.ts'
+import { sendWaiting } from '../server/queue.ts'
+import { bird, hook, lost, NUMBERS, offline, refuse, SITE, startBird, textIn as birdTextIn, update } from './bird.ts'
 import { addAccount, call, json, leader, resetDatabase, signIn } from './helpers.ts'
 
-const SITE = 'https://ward.example'
-const TOKEN = 'test-auth-token'
 const SAM = '+18015550100'
 const DAY = addDays(wardToday(), 7)
 const at = (clock: string, day = DAY) => wardInstant(day, clock)
 
-type Sent = { sid: string; status: string; form: Record<string, string> }
-
-/** Stands in for Twilio: remembers what it was sent, and can be told to misbehave. */
-const twilio = {
-  sent: [] as Sent[],
-  /** Answers the next requests to send a text. */
-  next: [] as (() => Response | Promise<Response>)[],
-  refuseCancel: false,
-  reset() {
-    this.sent = []
-    this.next = []
-    this.refuseCancel = false
-  },
-  live: () => twilio.sent.filter((s) => s.status === 'scheduled').map((s) => s.form.SendAt),
-  now: () => twilio.sent.filter((s) => !s.form.SendAt),
-}
-const answer = (body: object, status = 200) => new Response(JSON.stringify(body), { status })
-
-async function fakeFetch(url: string, init: RequestInit) {
-  const path = url.split('/Accounts/AC1/')[1]
-  if (!path) throw new Error(`Unexpected request to ${url}`)
-  const form = Object.fromEntries(new URLSearchParams(String(init.body ?? '')))
-  if (path === 'Messages.json') {
-    const special = twilio.next.shift()
-    if (special) return special()
-    const text = { sid: `SM${twilio.sent.length + 1}`, status: form.SendAt ? 'scheduled' : 'accepted', form }
-    twilio.sent.push(text)
-    return answer({ sid: text.sid, status: text.status }, 201)
-  }
-  const text = twilio.sent.find((s) => path === `Messages/${s.sid}.json`)
-  if (!text) return answer({ code: 20404 }, 404)
-  if (init.method === 'POST') {
-    if (twilio.refuseCancel) return answer({ code: 20500 }, 500)
-    if (text.status !== 'scheduled') return answer({ code: 30409 }, 400)
-    text.status = 'canceled'
-  }
-  return answer({ sid: text.sid, status: text.status, error_code: null })
-}
-
 beforeEach(async () => {
   await resetDatabase()
-  twilio.reset()
-  vi.stubGlobal('fetch', vi.fn(fakeFetch))
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  for (const [name, value] of Object.entries({
-    VERCEL_ENV: 'production',
-    APP_URL: SITE,
-    TWILIO_ACCOUNT_SID: 'AC1',
-    TWILIO_AUTH_TOKEN: TOKEN,
-    TWILIO_MESSAGING_SERVICE_SID: 'MG1',
-    CRON_SECRET: 'a-long-enough-secret',
-  })) {
-    vi.stubEnv(name, value)
-  }
+  await startBird()
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
 
-/** A request signed the way Twilio signs them. */
-function hook(path: string, fields: Record<string, string>, { signature, host = SITE }: { signature?: string; host?: string } = {}) {
-  const params: Record<string, string> = { AccountSid: 'AC1', ...fields }
-  return app.request(host + path, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'X-Twilio-Signature': signature ?? webhooks.getExpectedTwilioSignature(TOKEN, SITE + path, params),
-    },
-    body: new URLSearchParams(params).toString(),
-  })
-}
-let incoming = 0
-const textIn = (Body: string, extra: Record<string, string> = {}) =>
-  hook('/api/twilio/inbound', { MessageSid: `IN${++incoming}`, From: SAM, To: '+18015559999', Body, NumMedia: '0', ...extra })
+const textIn = (text: string, options: Parameters<typeof birdTextIn>[2] & { from?: string } = {}) => birdTextIn(options.from ?? SAM, text, options)
 
 const daily = (secret = 'a-long-enough-secret') =>
   app.request('/api/cron/daily', { headers: { Authorization: `Bearer ${secret}` } })
 
 const texts = () => db.select().from(textMessages).orderBy(asc(textMessages.id))
 const outgoing = async () => (await texts()).filter((t) => t.direction === 'out')
+/** When each text that's waiting will go. */
+const live = async () => (await texts()).filter((t) => t.status === 'waiting').map((t) => t.sendAt!.toISOString()).sort()
 
 /** A bishop with hours a week from today, and a function that books with him. */
 async function bookable() {
@@ -111,36 +49,36 @@ async function bookable() {
   return { bishop, type, book }
 }
 const hoursBefore = (instant: Date, hours: number) =>
-  new Date(instant.getTime() - hours * 60 * 60 * 1000).toISOString().replace('.000', '')
+  new Date(instant.getTime() - hours * 60 * 60 * 1000).toISOString()
 
 describe('booking with texts', () => {
-  it('sends a confirmation and hands both reminders to Twilio', async () => {
+  it('sends a confirmation and saves both reminders for later', async () => {
     const { book } = await bookable()
     const { manageToken, texted } = await book('13:00')
     expect(texted).toBe(true)
-    const [confirmation, day, hour] = twilio.sent.map((s) => s.form)
-    expect(twilio.sent).toHaveLength(3)
+    expect(bird.sent).toHaveLength(1)
+    const [, day, hour] = await outgoing()
     const when = sayWhen(at('13:00'))
-    expect(confirmation).toMatchObject({ To: SAM, MessagingServiceSid: 'MG1', StatusCallback: `${SITE}/api/twilio/status?text=2` })
-    expect(confirmation.Body).toBe(
-      `Bishopric: You're set with Bishop Lee, ${when}, Somewhere. Change it: ${SITE}/${FIRST_WARD}/appt/change#${manageToken}` +
-        `\n\nPlease save this number as Test Ward, and don't text private details. Reply STOP to opt out.`,
+    expect(bird.sent[0]).toMatchObject({ from: NUMBERS.executive_secretary, to: SAM, category: 'transactional', metadata: { text: 'production-2' }, key: 'production-2-0' })
+    expect(bird.sent[0].text).toBe(
+      `Executive Secretary: You're set with Bishop Lee, ${when}, Somewhere. Change it: ${SITE}/${FIRST_WARD}/appt/change#${manageToken}` +
+        `\n\nPlease save this number as Test Ward Executive Secretary, and don't text private details. Reply STOP to opt out.`,
     )
-    expect(day).toMatchObject({ ScheduleType: 'fixed', SendAt: hoursBefore(at('13:00'), 24) })
-    expect(hour).toMatchObject({ SendAt: hoursBefore(at('13:00'), 1), Body: 'Bishopric: Reminder: your appointment with Bishop Lee is at 1:00 PM.' })
-    for (const { Body } of [confirmation, day, hour]) {
-      expect(Body).not.toMatch(/Temple|Private note/)
+    expect(await live()).toEqual([hoursBefore(at('13:00'), 24), hoursBefore(at('13:00'), 1)])
+    expect(hour.body).toBe('Executive Secretary: Reminder: your appointment with Bishop Lee is at 1:00 PM.')
+    for (const body of [bird.sent[0].text, day.body, hour.body]) {
+      expect(body).not.toMatch(/Temple|Private note/)
       // One unusual character more than doubles what a text costs.
-      expect(Body).toMatch(/^[\x20-\x7e\n]*$/)
+      expect(body).toMatch(/^[\x20-\x7e\n]*$/)
     }
-    expect((await outgoing()).map((t) => t.status)).toEqual(['queued', 'scheduled', 'scheduled'])
+    expect((await outgoing()).map((t) => t.status)).toEqual(['queued', 'waiting', 'waiting'])
   })
 
   it('texts nobody who didn’t check the box', async () => {
     const { book } = await bookable()
     expect((await book('13:00', { textsOk: undefined })).texted).toBe(false)
     expect((await book('14:00', { textsOk: false })).texted).toBe(false)
-    expect(twilio.sent).toEqual([])
+    expect(bird.sent).toEqual([])
     expect(await texts()).toEqual([])
   })
 
@@ -151,17 +89,15 @@ describe('booking with texts', () => {
     expect((await call('POST', '/api/appointments/book', { body: { ...body, textsOk: false } })).status).toBe(200)
   })
 
-  it('still books when Twilio is down or refuses, and says no text went', async () => {
+  it('still books when Bird is down or refuses, and says no text went', async () => {
     const { book } = await bookable()
-    const down = () => Promise.reject(new Error('offline'))
-    twilio.next = [down, down, down]
+    bird.next = [offline, offline]
     expect((await book('13:00')).texted).toBe(false)
-    expect((await outgoing()).map((t) => t.status)).toEqual(['unknown', 'unknown', 'unknown'])
-
-    twilio.next = [() => answer({ code: 21614 }, 400), () => answer({ code: 21614 }, 400), () => answer({ code: 21614 }, 400)]
+    bird.next = [refuse(422, 'E12087')]
     expect((await book('14:00', { phone: '801-555-0111' })).texted).toBe(false)
-    expect((await outgoing()).slice(3).map((t) => [t.status, t.errorCode])).toEqual(Array(3).fill(['failed', 21614]))
+    expect((await outgoing()).filter((t) => !t.reminder).map((t) => [t.status, t.error])).toEqual([['unknown', null], ['failed', 'invalid_destination']])
     expect(await db.select().from(appointments)).toHaveLength(2)
+    expect(bird.sent).toEqual([])
   })
 
   it('replaces the reminders when the appointment moves, and cancels them when it’s cancelled', async () => {
@@ -169,16 +105,16 @@ describe('booking with texts', () => {
     const { manageToken } = await book('13:00')
     const link = `/api/appointments/manage/${manageToken}`
     expect((await call('PUT', link, { body: { startsAt: at('15:00') } })).status).toBe(200)
-    expect(twilio.live()).toEqual([hoursBefore(at('15:00'), 24), hoursBefore(at('15:00'), 1)])
-    expect(twilio.now().at(-1)!.form.Body).toContain(`Your appointment is now ${sayWhen(at('15:00'))} with Bishop Lee`)
+    expect(await live()).toEqual([hoursBefore(at('15:00'), 24), hoursBefore(at('15:00'), 1)])
+    expect(bird.sent.at(-1)!.text).toContain(`Your appointment is now ${sayWhen(at('15:00'))} with Bishop Lee`)
 
     // Back to the first time: reminders cancelled earlier don't block new ones.
     expect((await call('PUT', link, { body: { startsAt: at('13:00') } })).status).toBe(200)
-    expect(twilio.live()).toEqual([hoursBefore(at('13:00'), 24), hoursBefore(at('13:00'), 1)])
+    expect(await live()).toEqual([hoursBefore(at('13:00'), 24), hoursBefore(at('13:00'), 1)])
 
     expect((await call('DELETE', link)).status).toBe(200)
-    expect(twilio.live()).toEqual([])
-    expect(twilio.now().at(-1)!.form.Body).toBe(`Bishopric: Your appointment on ${sayWhen(at('13:00'))} is cancelled. Book again: ${SITE}/${FIRST_WARD}/appt`)
+    expect(await live()).toEqual([])
+    expect(bird.sent.at(-1)!.text).toBe(`Executive Secretary: Your appointment on ${sayWhen(at('13:00'))} is cancelled. Book again: ${SITE}/${FIRST_WARD}/appt`)
   })
 
   it('stops texting a number that has had too many, without failing the booking', async () => {
@@ -188,9 +124,9 @@ describe('booking with texts', () => {
       const res = await call('PUT', `/api/appointments/manage/${manageToken}`, { body: { startsAt: at(i % 2 ? '13:00' : '14:00') } })
       expect(res.status).toBe(200)
     }
-    expect(twilio.now()).toHaveLength(10)
+    expect(bird.sent).toHaveLength(10)
     // The reminders still follow the appointment.
-    expect(twilio.live()).toEqual([hoursBefore(at('13:00'), 24), hoursBefore(at('13:00'), 1)])
+    expect(await live()).toEqual([hoursBefore(at('13:00'), 24), hoursBefore(at('13:00'), 1)])
   })
 })
 
@@ -200,179 +136,120 @@ describe('leaders booking, moving and cancelling', () => {
     const { cookie } = await leader('secretary')
     const body = { typeId: type.id, leaderId: bishop.id, startsAt: at('13:00'), name: 'Sam', phone: '801-555-0100' }
     await json('POST /api/portal/appointments', { cookie, body: { ...body, textsOk: true } })
-    expect(twilio.now()).toHaveLength(1)
+    expect(bird.sent).toHaveLength(1)
 
     const move = { leaderId: bishop.id, startsAt: at('16:00'), notify: false }
     expect((await call('PUT', '/api/portal/appointments/1', { cookie, body: move })).status).toBe(200)
-    expect(twilio.now()).toHaveLength(1)
-    expect(twilio.live()).toEqual([hoursBefore(at('16:00'), 24), hoursBefore(at('16:00'), 1)])
+    expect(bird.sent).toHaveLength(1)
+    expect(await live()).toEqual([hoursBefore(at('16:00'), 24), hoursBefore(at('16:00'), 1)])
 
     expect((await call('DELETE', '/api/portal/appointments/1?notify=no', { cookie })).status).toBe(200)
-    expect(twilio.now()).toHaveLength(1)
-    expect(twilio.live()).toEqual([])
+    expect(bird.sent).toHaveLength(1)
+    expect(await live()).toEqual([])
 
     await json('POST /api/portal/appointments', { cookie, body })
-    expect(twilio.sent.filter((s) => s.status !== 'canceled')).toHaveLength(1)
+    expect(bird.sent).toHaveLength(1)
+    expect(await live()).toEqual([])
   })
 
-  it('shows a reminder Twilio won’t cancel, until the daily job stops it', async () => {
-    const { book } = await bookable()
-    const { cookie } = await leader('secretary')
-    await book('13:00')
-    twilio.refuseCancel = true
-    await call('DELETE', '/api/portal/appointments/1?notify=no', { cookie })
-    // Cancelled appointments leave the list, so check with one that moved.
-    await book('14:00', { phone: '801-555-0111' })
-    await call('PUT', '/api/portal/appointments/2', { cookie, body: { leaderId: 1, startsAt: at('15:00') } })
-    const stuck = async () =>
-      (await json('GET /api/portal/appointments', { cookie })).bookings.find((b) => b.id === 2)!.reminderStuck
-    expect(await stuck()).toBe(true)
-    twilio.refuseCancel = false
-    expect((await daily()).status).toBe(200)
-    expect(await stuck()).toBe(false)
-    expect(twilio.live()).toEqual([hoursBefore(at('15:00'), 24), hoursBefore(at('15:00'), 1)])
-  })
-
-  it('cancels a reminder that was still being created when the appointment was cancelled', async () => {
-    const { book } = await bookable()
-    twilio.next = [
-      () => answer({ sid: 'SMfirst', status: 'accepted' }, 201),
-      async () => {
-        await db.update(appointments).set({ status: 'cancelled' })
-        await db.update(textMessages).set({ status: 'cancelling' }).where(eq(textMessages.reminder, 'day'))
-        twilio.sent.push({ sid: 'SMlate', status: 'scheduled', form: { SendAt: 'x' } })
-        return answer({ sid: 'SMlate', status: 'scheduled' }, 201)
-      },
-    ]
-    await book('13:00')
-    expect(twilio.live()).toEqual([])
-    expect((await outgoing()).map((t) => t.status)).toEqual(['queued', 'cancelled'])
-  })
 })
 
 describe('texts from people', () => {
-  it('are refused unless Twilio signed them for this address', async () => {
-    const fields = { MessageSid: 'IN-x', From: SAM, Body: 'Hi' }
-    const path = '/api/twilio/inbound'
-    const signed = (url: string, params: Record<string, string>, token = TOKEN) =>
-      webhooks.getExpectedTwilioSignature(token, url, params)
-    const all = { AccountSid: 'AC1', ...fields }
+  it('are refused unless Bird signed them in the last few minutes', async () => {
+    const data = { sms_id: 'sms_x', from: SAM, to: NUMBERS.ward, text: 'Hi' }
+    const old = new Date(Date.now() - 6 * 60 * 1000)
     const bad = {
-      none: '',
-      nonsense: 'abc',
-      'another token': signed(SITE + path, all, 'other'),
-      'another address': signed(`https://evil.example${path}`, all),
-      'other contents': signed(SITE + path, { ...all, Body: 'Bye' }),
+      none: { signature: '' },
+      nonsense: { signature: 'v1,abc' },
+      'another secret': { secret: `whsec_${Buffer.from('other').toString('base64')}` },
+      'other contents': { sentBody: JSON.stringify({ type: 'sms.received', data: { ...data, text: 'Bye' } }) },
+      'an old one, sent again': { signedAt: old },
+      'one from the future': { signedAt: new Date(Date.now() + 6 * 60 * 1000) },
     }
-    for (const [why, signature] of Object.entries(bad)) {
-      expect((await hook(path, fields, { signature })).status, why).toBe(403)
-    }
-    // Asking for the site by another name doesn't change which address is checked.
-    const spoofed = signed(`https://evil.example${path}`, all)
-    expect((await hook(path, fields, { signature: spoofed, host: 'https://evil.example' })).status).toBe(403)
-    expect((await hook(path, { ...fields, AccountSid: 'AC2' })).status).toBe(403)
-    expect((await hook('/api/twilio/status?text=1', { MessageSid: 'SM1', MessageStatus: 'delivered' }, { signature: 'abc' })).status).toBe(403)
+    for (const [why, options] of Object.entries(bad)) expect((await hook('sms.received', data, options)).status, why).toBe(403)
     expect(await texts()).toEqual([])
-
-    vi.stubEnv('TWILIO_AUTH_TOKEN', '')
-    expect((await textIn('Hi')).status).toBe(503)
+    vi.stubEnv('BIRD_WEBHOOK_SECRET', '')
+    expect((await hook('sms.received', data)).status).toBe(503)
   })
 
-  it('are saved once, however often Twilio sends them, and get no automatic answer', async () => {
+  it('are ignored when they’re new to us or came to a number that isn’t ours', async () => {
+    expect((await hook('sms.something_new', {})).status).toBe(204)
+    expect((await hook('sms.received', { sms_id: 'x', from: SAM, to: '+18015558888', text: 'STOP' })).status).toBe(204)
+    expect((await hook('sms.received', {})).status).toBe(400)
+    expect(await texts()).toEqual([])
+    expect(await db.select().from(textStops)).toEqual([])
+  })
+
+  it('are saved once, however often Bird sends them, and get no automatic answer', async () => {
     await db.insert(members).values({ wardId: 1, name: 'Sam', phone: '801-555-0100', mobile: SAM })
-    const res = await textIn('Can I come at 2?\0', { MessageSid: 'IN-same' })
-    expect([res.status, res.headers.get('content-type'), await res.text()]).toEqual([
-      200,
-      'text/xml',
-      '<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
-    ])
-    await Promise.all([1, 2].map(() => textIn('Can I come at 2?', { MessageSid: 'IN-same' })))
-    await textIn('', { NumMedia: '2' })
+    await textIn('Can I come at 2?\0', { id: 'sms_same' })
+    await Promise.all([1, 2].map(() => textIn('Can I come at 2?', { id: 'sms_same' })))
+    await textIn('', { media: [{ mime_type: 'image/png', url: null }, { id: 'smf_a', mime_type: 'image/png' }] })
     expect(await texts()).toMatchObject([
       { direction: 'in', body: 'Can I come at 2?', pictures: 0 },
-      { direction: 'in', body: '', pictures: 2 },
+      { direction: 'in', body: '', pictures: 2, media: [{ id: 'smf_a', type: 'image/png' }] },
     ])
     expect(await db.select().from(textThreads)).toMatchObject([{ mobile: SAM, memberId: 1 }])
-    expect(twilio.sent).toEqual([])
+    expect(bird.sent).toEqual([])
   })
 
   describe('with pictures', () => {
-    const file = (letter: string) => `ME${letter.repeat(32)}`
+    const media = [{ id: 'smf_a', mime_type: 'image/jpeg' }, { id: 'smf_b', mime_type: 'video/mp4' }, { id: 'smf_c', mime_type: 'image/svg+xml' }]
     const list = '/api/portal/texts/1/media'
     const open = (id: string, headers: Record<string, string>) =>
       app.request(`/api/wards/${FIRST_WARD}${list.slice(4)}/file?file=${encodeURIComponent(id)}`, { headers })
 
-    it('get them from Twilio when a leader looks, and never pass on something that could run', async () => {
+    it('get them from Bird when a leader looks, and never pass on something that could run', async () => {
       const { cookie } = await leader('bishopric')
-      await textIn('Look', { MessageSid: 'MM1', NumMedia: '3' })
-      const asked: { url: string; headers: Record<string, string> }[] = []
-      const files: Record<string, [string, string]> = {
-        [file('a')]: ['image/jpeg', 'jpeg'],
-        [file('b')]: ['video/mp4', 'mp4'],
-        [file('c')]: ['image/svg+xml', '<svg onload="alert(1)"/>'],
-      }
-      vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string> }) => {
-        asked.push({ url, headers: init.headers })
-        if (url.endsWith('/Messages/MM1/Media.json')) {
-          return answer({ media_list: Object.entries(files).map(([sid, [content_type]]) => ({ sid, content_type })) })
-        }
-        const [type, body] = files[url.split('/Messages/MM1/Media/')[1]]
-        const part = init.headers.Range ? { status: 206, headers: { 'Content-Type': type, 'Content-Range': 'bytes 0-1/3' } } : { headers: { 'Content-Type': type } }
-        return new Response(body, part)
-      })
-
+      await textIn('Look', { id: 'sms_mms', media })
+      bird.files = { smf_a: ['image/jpeg', 'jpeg'], smf_b: ['video/mp4', 'mp4'], smf_c: ['image/svg+xml', '<svg onload="alert(1)"/>'], smf_other: ['image/png', 'someone else’s'] }
       expect(await (await call('GET', list, { cookie })).json()).toEqual([
-        { file: file('a'), kind: 'image' },
-        { file: file('b'), kind: 'video' },
-        { file: file('c'), kind: 'other' },
+        { file: 'smf_a', kind: 'image' },
+        { file: 'smf_b', kind: 'video' },
+        { file: 'smf_c', kind: 'other' },
       ])
-      const picture = await open(file('a'), { Cookie: cookie })
+      const picture = await open('smf_a', { Cookie: cookie })
       expect([picture.status, await picture.text()]).toEqual([200, 'jpeg'])
       expect(Object.fromEntries(picture.headers)).toMatchObject({
         'content-type': 'image/jpeg',
         'x-content-type-options': 'nosniff',
         'cache-control': 'private, max-age=3600',
       })
-      const video = await open(file('b'), { Cookie: cookie, Range: 'bytes=0-1' })
+      const video = await open('smf_b', { Cookie: cookie, Range: 'bytes=0-1' })
       expect([video.status, video.headers.get('content-range')]).toEqual([206, 'bytes 0-1/3'])
-      expect(asked.at(-1)!.headers.Range).toBe('bytes=0-1')
-      expect((await open(file('c'), { Cookie: cookie })).status).toBe(404)
+      expect(bird.asked.at(-1)!.headers.Range).toBe('bytes=0-1')
+      expect((await open('smf_c', { Cookie: cookie })).status).toBe(404)
 
       // Nobody else, and nothing but a file, whatever the address says.
-      const before = asked.length
-      expect((await open(file('a'), {})).status).toBe(401)
+      const before = bird.asked.length
+      expect((await open('smf_a', {})).status).toBe(401)
       const { cookie: clerk } = await leader('activities')
-      expect((await open(file('a'), { Cookie: clerk })).status).toBe(403)
-      for (const id of ['', '../../Messages.json', `${file('a')}/../x`]) expect((await open(id, { Cookie: cookie })).status, id).toBe(404)
-      expect(asked).toHaveLength(before)
+      expect((await open('smf_a', { Cookie: clerk })).status).toBe(403)
+      for (const id of ['', '../../messages', 'smf_a/../x', 'smf_other']) expect((await open(id, { Cookie: cookie })).status, id).toBe(404)
+      expect(bird.asked).toHaveLength(before)
     })
 
-    it('say so when Twilio can’t be reached, and ask nothing about a text without any', async () => {
+    it('are just missing when Bird can’t be reached', async () => {
       const { cookie } = await leader('bishopric')
-      await textIn('Look', { NumMedia: '1' })
-      await textIn('Just words')
-      const down = vi.fn(async () => Promise.reject(new Error('down')))
-      vi.stubGlobal('fetch', down)
-      expect((await call('GET', list, { cookie })).status).toBe(503)
-      expect((await open(file('a'), { Cookie: cookie })).status).toBe(404)
-      const before = down.mock.calls.length
-      expect(await (await call('GET', '/api/portal/texts/2/media', { cookie })).json()).toEqual([])
-      expect(down.mock.calls).toHaveLength(before)
+      await textIn('Look', { media })
+      vi.stubGlobal('fetch', async () => Promise.reject(new Error('down')))
+      expect((await open('smf_a', { Cookie: cookie })).status).toBe(404)
     })
   })
 
-  it('STOP ends every text to that number, even for a new member record, until START', async () => {
+  it('STOP ends every text from that number, even for a new member record, until START', async () => {
     const { book } = await bookable()
     const { cookie } = await leader('bishopric')
     await book('13:00')
-    expect((await textIn('stop', { OptOutType: 'STOP' })).status).toBe(200)
-    expect(twilio.live()).toEqual([])
-    const before = twilio.sent.length
+    await textIn('Stop.')
+    expect(await live()).toEqual([])
+    const before = bird.sent.length
 
     expect((await book('14:00')).texted).toBe(false)
     expect((await call('POST', '/api/portal/messages/1', { cookie, body: { body: 'Hi' } })).status).toBe(409)
     await daily()
-    expect(twilio.sent).toHaveLength(before)
+    await sendWaiting()
+    expect(bird.sent).toHaveLength(before)
     const { bookings } = await json('GET /api/portal/appointments', { cookie })
     expect(bookings.map((b) => b.textsOk)).toEqual([false, false])
 
@@ -383,59 +260,209 @@ describe('texts from people', () => {
     await json('POST /api/portal/members', { cookie, body: member })
     expect(await json('GET /api/portal/members', { cookie })).toMatchObject([{ name: 'Sam', optedOut: true }])
 
-    await textIn('START', { OptOutType: 'START' })
-    expect(await db.select().from(textOptOuts)).toEqual([])
+    await textIn('START')
     expect((await book('15:00')).texted).toBe(true)
   })
 
-  it('knows the opt-out words if Twilio doesn’t say which was sent', () => {
-    expect(['stop', ' Unsubscribe ', 'START', 'Please stop by', 'HELP'].map((t) => optOutIn(t))).toEqual(['STOP', 'STOP', 'START', null, null])
-    expect(optOutIn('stop', 'HELP')).toBeNull()
+  it('STOP to one number leaves the other three alone', async () => {
+    const { cookie: elders } = await leader('elders_quorum')
+    const { cookie: bishop } = await leader('bishopric')
+    await db.insert(members).values({ wardId: 1, name: 'Sam', phone: '801-555-0100', mobile: SAM, organization: 'elders_quorum', textConsentAt: new Date() })
+    await textIn('STOP', { to: 'elders_quorum' })
+    const test = (cookie: string, typeId: number | null = null) => call('POST', '/api/portal/outreach/test', { cookie, body: { body: 'Hi', memberId: 1, typeId } })
+    expect((await test(elders)).status).toBe(409)
+    expect((await test(bishop)).status).toBe(200)
+    // News for the ward goes from the Ward number.
+    expect(bird.sent).toMatchObject([{ from: NUMBERS.ward, text: expect.stringMatching(/^Ward: Hi\n\nPlease save this number as Test Ward, /) }])
+    await textIn('STOP', { to: 'ward' })
+    expect((await test(bishop)).status).toBe(409)
+    // Bird says who opted out some other way, like with their carrier.
+    await hook('sms_suppression.created', { destination: SAM, originator: NUMBERS.relief_society, reason: 'carrier_opted_out' })
+    expect((await db.select().from(textStops)).map((s) => s.group).sort()).toEqual(['elders_quorum', 'relief_society', 'ward'])
+  })
+
+  it('STOP from one person says nothing about anyone else', async () => {
+    const { cookie } = await leader('bishopric')
+    await db.insert(members).values(['0100', '0111', '0122'].map((n) => ({ wardId: 1, name: `Person ${n}`, phone: `801-555-${n}`, mobile: `+1801555${n}`, textConsentAt: new Date() })))
+    for (const to of ['executive_secretary', 'ward'] as const) await textIn('STOP', { to })
+    expect((await json('GET /api/portal/members', { cookie })).map((m) => [m.name, m.optedOut])).toEqual([['Person 0100', true], ['Person 0111', false], ['Person 0122', false]])
+    expect((await json('GET /api/portal/outreach/people', { cookie })).people.map((p) => p.blocked)).toEqual(['opted_out', null, null])
+  })
+
+  it('go by when STOP and START were sent, not when they arrive', async () => {
+    const ago = (minutes: number) => ({ at: new Date(Date.now() - minutes * 60_000) })
+    const stopped = async () => (await db.select().from(textStops)).map((s) => s.stopped)
+    await textIn('START', ago(1))
+    await textIn('STOP', ago(2))
+    expect(await stopped()).toEqual([false])
+    await textIn('STOP')
+    await textIn('START', ago(1))
+    expect(await stopped()).toEqual([true])
+  })
+
+  it('knows the words that opt out', () => {
+    expect(['stop', ' Unsubscribe ', 'Opt  out', 'STOP!', 'START', 'Please stop by', 'Help'].map(keywordIn)).toEqual(['STOP', 'STOP', 'STOP', 'STOP', 'START', null, 'HELP'])
   })
 })
 
 describe('delivery updates', () => {
-  const update = (id: number, sid: string, MessageStatus: string, extra = {}) =>
-    hook(`/api/twilio/status?text=${id}`, { MessageSid: sid, MessageStatus, ...extra })
   // Text 1 is the line about the booking, so the confirmation is 2 and the reminders are 3 and 4.
   const status = async (id: number) => (await db.select().from(textMessages).where(eq(textMessages.id, id)))[0]
 
   it('only move a text forward, in whatever order they arrive', async () => {
     const { book } = await bookable()
     await book('13:00')
-    expect((await update(2, 'SM1', 'delivered')).status).toBe(204)
-    await update(2, 'SM1', 'sent')
-    await update(2, 'SM1', 'queued')
+    const [sent] = bird.sent
+    expect((await update('delivered', sent)).status).toBe(204)
+    await update('sent', sent)
+    await update('accepted', sent)
     expect((await status(2)).status).toBe('delivered')
-    // An update for another text can't change this one.
-    await update(3, 'SM-other', 'delivered')
-    expect((await status(3)).status).toBe('scheduled')
+    // An update for another text, or another copy of the site, can't change this one.
+    await update('failed', { id: 'sms_other', metadata: { text: 'production-2' } })
+    await update('delivered', { id: 'sms_other', metadata: { text: 'preview-3' } })
+    expect([(await status(2)).status, (await status(3)).status]).toEqual(['delivered', 'waiting'])
     // Lines about appointments aren't texts, so nothing changes them.
-    await update(1, 'SM-line', 'delivered')
+    await update('delivered', { id: 'sms_line', metadata: { text: 'production-1' } })
     expect((await status(1)).status).toBe('received')
-    // Without our id, Twilio's is enough.
-    await hook('/api/twilio/status', { MessageSid: 'SM3', MessageStatus: 'sent' })
-    expect((await status(4)).status).toBe('sent')
-    expect((await update(999, 'SM999', 'sent')).status).toBe(204)
+    expect((await update('sent', { id: 'sms_none', metadata: { text: 'production-999' } })).status).toBe(204)
   })
 
-  it('settle a text we never got an answer about', async () => {
+  it('settle a text we never got an answer about, with or without our name for it', async () => {
     const { book } = await bookable()
-    twilio.next = [() => Promise.reject(new Error('timed out'))]
+    bird.next = [offline, offline]
     await book('13:00')
     expect((await status(2)).status).toBe('unknown')
-    await update(2, 'SMlate', 'sent')
-    expect(await status(2)).toMatchObject({ status: 'sent', twilioSid: 'SMlate' })
+    await update('sent', { id: 'sms_late', metadata: { text: 'production-2' } })
+    expect(await status(2)).toMatchObject({ status: 'sent', providerId: 'sms_late' })
+    await update('delivered', { id: 'sms_late' })
+    expect((await status(2)).status).toBe('delivered')
   })
 
-  it('treat “unsubscribed” as an opt-out', async () => {
+  it('say why one failed, and treat “opted out” as STOP', async () => {
     const { book } = await bookable()
     await book('13:00')
-    await update(2, 'SM1', 'undelivered', { ErrorCode: '21610' })
-    expect(await status(2)).toMatchObject({ status: 'failed', errorCode: 21610 })
-    expect(await db.select().from(textOptOuts)).toMatchObject([{ mobile: SAM }])
-    expect(twilio.live()).toEqual([])
-    expect(whyNotSent(21610)).toBe('they replied STOP.')
+    await update('undelivered', bird.sent[0], 'recipient_opted_out')
+    expect(await status(2)).toMatchObject({ status: 'failed', error: 'recipient_opted_out' })
+    expect(await db.select().from(textStops)).toMatchObject([{ group: 'executive_secretary', mobile: SAM, stopped: true }])
+    expect(await live()).toEqual([])
+    expect(whyNotSent('recipient_opted_out')).toBe('they replied STOP.')
+    expect(whyNotSent('E12345')).toBe('something went wrong (E12345).')
+  })
+})
+
+describe('sending', () => {
+  const first = async () => (await outgoing())[0]
+
+  it('asks again when an answer is lost, and still sends once', async () => {
+    const { book } = await bookable()
+    bird.next = [lost]
+    expect((await book('13:00')).texted).toBe(true)
+    expect(bird.sent).toHaveLength(1)
+    expect(await first()).toMatchObject({ status: 'queued', providerId: 'sms_1' })
+  })
+
+  it('never sends one again when we can’t tell, even if the second answer is no', async () => {
+    const { book } = await bookable()
+    bird.next = [lost, refuse(422, 'E12099')]
+    await book('13:00')
+    expect((await first()).status).toBe('unknown')
+    await sendWaiting()
+    await daily()
+    expect(bird.sent).toHaveLength(1)
+  })
+
+  it('waits as long as Bird says when it’s busy, then gives up', async () => {
+    const { book } = await bookable()
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+    bird.next = [refuse(429, 'E01003', { 'Retry-After': '120' })]
+    expect((await book('13:00')).texted).toBe(true)
+    expect(await first()).toMatchObject({ status: 'waiting', tries: 1 })
+    await sendWaiting()
+    expect(bird.sent).toEqual([])
+    vi.setSystemTime(Date.now() + 121_000)
+    bird.next = Array(4).fill(refuse(503, 'E01033'))
+    for (let i = 0; i < 4; i++) {
+      await sendWaiting()
+      vi.setSystemTime(Date.now() + 61_000)
+    }
+    expect(await first()).toMatchObject({ status: 'failed', error: 'busy' })
+    await sendWaiting()
+    expect(bird.sent).toEqual([])
+  })
+
+  it('says why Bird refused, and saves an opt-out we didn’t know about', async () => {
+    const { book } = await bookable()
+    bird.next = [refuse(402, 'E00001')]
+    await book('13:00')
+    expect((await first()).error).toBe('insufficient_balance')
+    bird.next = [refuse(422, 'E12077')]
+    await book('14:00', { phone: '801-555-0111' })
+    expect(await db.select().from(textStops)).toMatchObject([{ mobile: '+18015550111', stopped: true }])
+  })
+
+  it('sends nothing from a group without a number', async () => {
+    const { book } = await bookable()
+    await db.delete(textNumbers)
+    expect((await book('13:00')).texted).toBe(false)
+    expect((await first()).error).toBe('no_number')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('uses a ward’s own number if it has one', async () => {
+    const { book } = await bookable()
+    await db.update(textNumbers).set({ wardId: 1 }).where(eq(textNumbers.group, 'ward'))
+    await db.delete(textNumbers).where(eq(textNumbers.group, 'elders_quorum'))
+    await db.update(textNumbers).set({ group: 'executive_secretary' }).where(eq(textNumbers.group, 'ward'))
+    await book('13:00')
+    expect(bird.sent[0].from).toBe(NUMBERS.ward)
+  })
+})
+
+describe('reminders', () => {
+  const goTo = (when: string) => vi.useFakeTimers({ toFake: ['Date'], now: new Date(when) })
+
+  it('go out once when they’re due, however many jobs run at once', async () => {
+    const { book } = await bookable()
+    await book('13:00')
+    await sendWaiting()
+    expect(bird.sent).toHaveLength(1)
+    goTo(hoursBefore(at('13:00'), 24))
+    await Promise.all([sendWaiting(), sendWaiting(), sendWaiting()])
+    expect(bird.sent).toHaveLength(2)
+    expect(bird.sent[1].text).toMatch(/^Executive Secretary: Reminder: /)
+    expect(await live()).toEqual([hoursBefore(at('13:00'), 1)])
+  })
+
+  it('are dropped if the job was away too long, or the appointment is over or cancelled', async () => {
+    const { book } = await bookable()
+    await book('13:00')
+    await book('15:00', { phone: '801-555-0111' })
+    await book('16:00', { phone: '801-555-0122' })
+    // As if something other than the site changed it.
+    await db.update(appointments).set({ status: 'cancelled' }).where(eq(appointments.id, 3))
+    goTo(hoursBefore(at('15:00'), 0.9))
+    await sendWaiting()
+    expect(bird.sent.slice(3).map((s) => s.to)).toEqual(['+18015550111'])
+    expect(await live()).toEqual([hoursBefore(at('16:00'), 1)])
+    goTo(hoursBefore(at('16:00'), 1))
+    await sendWaiting()
+    expect(bird.sent).toHaveLength(4)
+    expect(await live()).toEqual([])
+  })
+
+  it('aren’t sent to someone who stopped, and nothing reads the database while texting is off', async () => {
+    const { book } = await bookable()
+    await book('13:00')
+    goTo(hoursBefore(at('13:00'), 24))
+    vi.stubEnv('LIVE_SMS_ENABLED', '')
+    globalThis.queryLog = []
+    await sendWaiting()
+    expect(globalThis.queryLog).toEqual([])
+    globalThis.queryLog = undefined
+    vi.stubEnv('LIVE_SMS_ENABLED', 'on')
+    await db.insert(textStops).values({ group: 'executive_secretary', mobile: SAM, stopped: true, at: new Date() })
+    await sendWaiting()
+    expect(bird.sent).toHaveLength(1)
   })
 })
 
@@ -445,7 +472,7 @@ describe('the inbox', () => {
     await addAccount('bishopric')
     const other = await signIn('bishopric@example.com')
     await textIn('One')
-    await textIn('Two', { From: '+18015550111' })
+    await textIn('Two', { from: '+18015550111' })
     const unread = async (who: string) => (await json('GET /api/portal/messages', { cookie: who })).threads.filter((t) => t.unread).map((t) => t.last.body)
     expect(await unread(cookie)).toEqual(['Two', 'One'])
     await call('POST', '/api/portal/messages/1/read', { cookie, body: { lastMessageId: 1 } })
@@ -468,8 +495,8 @@ describe('the inbox', () => {
     expect((await reply('Yes, at 2.')).status).toBe(200)
     expect((await reply('See you then.')).status).toBe(200)
     expect((await reply('   ')).status).toBe(400)
-    expect(twilio.sent.map((s) => s.form.Body)).toEqual([
-      'Bishopric: Yes, at 2.\n\nPlease save this number as Test Ward, and don\'t text private details. Reply STOP to opt out.',
+    expect(bird.sent.map((s) => s.text)).toEqual([
+      'Executive Secretary: Yes, at 2.\n\nPlease save this number as Test Ward Executive Secretary, and don\'t text private details. Reply STOP to opt out.',
       'See you then.',
     ])
     const res = await call('GET', '/api/portal/messages/1', { cookie })
@@ -478,6 +505,13 @@ describe('the inbox', () => {
       blocked: null,
       messages: [{ direction: 'in' }, { direction: 'out', authorName: 'secretary' }, { body: 'See you then.' }],
     })
+  })
+
+  it('answers from the number they texted', async () => {
+    const { cookie } = await leader('secretary')
+    await textIn('What time is church?', { to: 'ward' })
+    await call('POST', '/api/portal/messages/1', { cookie, body: { body: '10:20' } })
+    expect(bird.sent).toMatchObject([{ from: NUMBERS.ward }])
   })
 
   it('doesn’t let leaders text someone who only agreed to appointment texts', async () => {
@@ -524,7 +558,7 @@ describe('the inbox', () => {
     // Two people with one number: we can't tell who is texting.
     await add('Twin A', '801-555-0122')
     await add('Twin B', '801-555-0122')
-    await textIn('Hello', { From: '+18015550122' })
+    await textIn('Hello', { from: '+18015550122' })
     expect((await thread()).name).toBeNull()
   })
 
@@ -557,34 +591,31 @@ describe('the inbox', () => {
     const { cookie } = await leader('bishopric')
     await db.insert(members).values({ wardId: 1, name: 'Sam', phone: '801-555-0100', mobile: SAM })
     await book('13:00')
-    twilio.refuseCancel = true
-    expect((await call('DELETE', '/api/portal/members/1', { cookie })).status).toBe(503)
-    expect(await db.select().from(members)).toHaveLength(1)
-    twilio.refuseCancel = false
     expect((await call('DELETE', '/api/portal/members/1', { cookie })).status).toBe(200)
-    expect(twilio.live()).toEqual([])
+    expect(await live()).toEqual([])
     expect(await texts()).toEqual([])
     await daily()
-    expect(twilio.live()).toEqual([])
+    expect(await live()).toEqual([])
     expect(await db.select().from(appointments)).toMatchObject([{ name: 'Sam', status: 'booked', memberId: null }])
   })
 })
 
 describe('where texts really go', () => {
-  it('only to test numbers anywhere but the real site', async () => {
+  it('only to test numbers anywhere but the real site, even if it says on', async () => {
     const { book } = await bookable()
     vi.stubEnv('VERCEL_ENV', 'preview')
     vi.stubEnv('TEXTING_TEST_NUMBERS', '801-555-0199, (801) 555-0111')
     await book('13:00')
-    expect(twilio.sent).toEqual([])
-    expect((await outgoing()).map((t) => t.status)).toEqual(['simulated', 'simulated', 'simulated'])
+    expect(bird.sent).toEqual([])
+    expect((await outgoing()).map((t) => t.status)).toEqual(['simulated', 'waiting', 'waiting'])
     await book('14:00', { phone: '801-555-0111' })
-    expect(twilio.sent).toHaveLength(3)
+    expect(bird.sent).toHaveLength(1)
   })
 
   it('only to test numbers on the real site while it’s being tested, and saves nothing for anyone else', async () => {
     const { bishop, type, book } = await bookable()
     const { cookie } = await leader('bishopric')
+    vi.stubEnv('LIVE_SMS_ENABLED', 'test')
     vi.stubEnv('TEXTING_TEST_NUMBERS', '801-555-0111')
     // The public isn't offered texts, even from a test number.
     expect((await json('GET /api/appointments/slots')).texts).toBe(false)
@@ -596,7 +627,7 @@ describe('where texts really go', () => {
       })
     expect((await portal('14:00', '801-555-0100')).status).toBe(400)
     expect((await portal('14:00', '801-555-0111')).status).toBe(200)
-    expect(twilio.sent.map((s) => s.form.To)).toEqual(Array(3).fill('+18015550111'))
+    expect(bird.sent.map((s) => s.to)).toEqual(['+18015550111'])
 
     // Someone who agreed before, or who texted us, still isn't texted.
     await db.insert(appointments).values({ wardId: 1,
@@ -607,32 +638,45 @@ describe('where texts really go', () => {
     expect(await (await call('GET', `/api/portal/messages/${id}`, { cookie })).json()).toMatchObject({ blocked: 'testing' })
     expect((await call('POST', `/api/portal/messages/${id}`, { cookie, body: { body: 'Hi' } })).status).toBe(409)
     expect(await (await daily()).json()).toMatchObject({ remindersSet: 0, failed: [] })
-    expect(twilio.sent).toHaveLength(3)
-    expect((await outgoing()).every((t) => t.status !== 'simulated')).toBe(true)
+    expect(bird.sent).toHaveLength(1)
 
     // Once it's on for everyone, they get what they missed.
-    vi.stubEnv('TEXTING_TEST_NUMBERS', '')
+    vi.stubEnv('LIVE_SMS_ENABLED', 'on')
     expect((await json('GET /api/appointments/slots')).texts).toBe(true)
     expect(await (await daily()).json()).toMatchObject({ remindersSet: 2 })
-    expect(twilio.sent[3].form).toMatchObject({ To: SAM, Body: expect.stringContaining('Reply STOP') })
+    expect((await outgoing()).at(-2)!.body).toContain('Reply STOP')
   })
 
-  it('to nobody if the test numbers can’t be read', async () => {
+  it('to nobody while testing if the test numbers are missing or can’t be read', async () => {
     const { book } = await bookable()
-    vi.stubEnv('TEXTING_TEST_NUMBERS', 'oops')
-    expect((await book('13:00')).texted).toBe(false)
-    expect(twilio.sent).toEqual([])
+    vi.stubEnv('LIVE_SMS_ENABLED', 'test')
+    for (const numbers of ['', 'oops']) {
+      vi.stubEnv('TEXTING_TEST_NUMBERS', numbers)
+      expect((await book(numbers ? '13:00' : '14:00')).texted).toBe(false)
+    }
+    expect(bird.sent).toEqual([])
   })
 
-  it('nowhere without Twilio’s keys, and the real site doesn’t offer them', async () => {
+  it('nowhere unless LIVE_SMS_ENABLED says so and every setting is there, and the real site doesn’t offer them', async () => {
     const { book } = await bookable()
-    vi.stubEnv('TWILIO_AUTH_TOKEN', '')
-    expect((await json('GET /api/appointments/slots')).texts).toBe(false)
+    const off = { LIVE_SMS_ENABLED: ['', 'yes', 'true', 'ON'], BIRD_API_KEY: ['', 'abc'], BIRD_WEBHOOK_SECRET: [''], APP_URL: [''] }
+    for (const [name, values] of Object.entries(off)) {
+      const before = process.env[name]!
+      for (const value of values) {
+        vi.stubEnv(name, value)
+        expect((await json('GET /api/appointments/slots')).texts, `${name}=${value}`).toBe(false)
+      }
+      vi.stubEnv(name, before)
+    }
+    vi.stubEnv('LIVE_SMS_ENABLED', '')
     expect((await book('13:00')).texted).toBe(false)
     expect(await db.select().from(appointments)).toMatchObject([{ textsOk: false }])
     vi.stubEnv('VERCEL_ENV', '')
     expect((await json('GET /api/appointments/slots')).texts).toBe(true)
     await book('14:00')
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(hoursBefore(at('14:00'), 24)) })
+    await sendWaiting()
+    expect((await outgoing()).map((t) => t.status)).toEqual(['simulated', 'simulated', 'waiting'])
     expect(fetch).not.toHaveBeenCalled()
   })
 })
@@ -660,28 +704,24 @@ describe('the daily job', () => {
       })
     await book(10, '801-555-0100')
     await book(60, '801-555-0111')
-    expect(await (await daily()).json()).toMatchObject({ remindersSet: 2, failed: [] })
+    expect(await (await daily()).json()).toMatchObject({ remindersSet: 4, failed: [] })
     expect(await (await daily()).json()).toMatchObject({ remindersSet: 0, failed: [] })
     await Promise.all([daily(), daily()])
-    expect(twilio.live()).toHaveLength(2)
+    expect(await live()).toHaveLength(4)
   })
 
-  it('tries again after a passing failure, but not a bad number', async () => {
+  it('gives up on a text the server stopped partway through', async () => {
     const { book } = await bookable()
-    twilio.next = [
-      () => answer({ sid: 'SMa', status: 'accepted' }, 201),
-      () => answer({ code: 20429 }, 429),
-      () => answer({ code: 21614 }, 400),
-    ]
     await book('13:00')
+    await db.update(textMessages).set({ providerId: null, claimedAt: new Date(Date.now() - 2 * 60 * 60 * 1000) }).where(eq(textMessages.id, 2))
     await daily()
-    expect(twilio.live()).toEqual([hoursBefore(at('13:00'), 24)])
+    expect((await outgoing())[0].status).toBe('unknown')
   })
 
   it('forgets old texts, notes and links', async () => {
     const old = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000)
     await textIn('Old')
-    await textIn('New', { From: '+18015550111' })
+    await textIn('New', { from: '+18015550111' })
     await db.update(textMessages).set({ createdAt: old(366) }).where(eq(textMessages.body, 'Old'))
     const row = { phone: '1', notes: 'Private', status: 'booked' as const }
     await db.insert(appointments).values([
@@ -697,12 +737,11 @@ describe('the daily job', () => {
   })
 })
 
-it('schedules only reminders Twilio will accept', () => {
+it('sets only reminders that are worth sending', () => {
   const now = new Date('2027-01-10T12:00:00Z')
   const inMinutes = (minutes: number) => remindersFor(new Date(now.getTime() + minutes * 60_000), now).map((r) => r.reminder)
   expect(inMinutes(70)).toEqual([])
   expect(inMinutes(80)).toEqual(['hour'])
   expect(inMinutes(24 * 60 + 20)).toEqual(['day', 'hour'])
-  expect(inMinutes(35.5 * 24 * 60)).toEqual(['day'])
-  expect(inMinutes(40 * 24 * 60)).toEqual([])
+  expect(inMinutes(90 * 24 * 60)).toEqual(['day', 'hour'])
 })

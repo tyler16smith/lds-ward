@@ -15,42 +15,22 @@ import {
   outreach,
   outreachRecipients,
   outreachRepeats,
-  textOptOuts,
+  textStops,
 } from '../server/schema.ts'
 import { LAST_WEEK, nextRepeat, repeatStart, upcomingInMonth, weekOf, whyNotNextOn } from '../shared/outreach.ts'
 import { addDays, addMonths, wardInstant, weekday } from '../shared/time.ts'
+import { bird, offline, startBird } from './bird.ts'
 import { call, json, leader, resetDatabase, signIn } from './helpers.ts'
 
 const START = '2027-01-15'
 const NEXT = '2027-04-15'
 const numberOf = (i: number) => `+1801555${1000 + i}`
 
-let sent: Record<string, string>[] = []
-let twilioIsDown = false
 beforeEach(async () => {
   await resetDatabase()
-  sent = []
-  twilioIsDown = false
   vi.useFakeTimers({ toFake: ['Date'], now: wardInstant(START, '12:00') })
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (_url: string, init: RequestInit) => {
-      if (twilioIsDown) throw new Error('offline')
-      sent.push(Object.fromEntries(new URLSearchParams(String(init.body ?? ''))))
-      return new Response(JSON.stringify({ sid: `SM${randomUUID()}`, status: 'accepted' }), { status: 201 })
-    }),
-  )
-  for (const [name, value] of Object.entries({
-    VERCEL_ENV: 'production',
-    APP_URL: 'https://ward.example',
-    TWILIO_ACCOUNT_SID: 'AC1',
-    TWILIO_AUTH_TOKEN: 'token',
-    TWILIO_MESSAGING_SERVICE_SID: 'MG1',
-    CRON_SECRET: 'a-long-enough-secret',
-  })) {
-    vi.stubEnv(name, value)
-  }
+  await startBird()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -98,7 +78,7 @@ const run = async () => {
   const res = await app.request('/api/cron/lists', { headers: { Authorization: 'Bearer a-long-enough-secret' } })
   return { status: res.status, ...((await res.json()) as { handled: number; postponed: number; failed: number; unfinished: number }) }
 }
-const texted = () => sent.map((s) => s.To).sort()
+const texted = () => bird.sent.map((s) => s.to).sort()
 const nextOn = async () => (await db.select().from(outreachRepeats))[0]?.nextOn
 const withLink = { body: 'Book: {booking link}', typeId: 1 }
 
@@ -166,7 +146,7 @@ describe('a list that repeats', () => {
     goTo('2027-04-14')
     expect(await run()).toMatchObject({ status: 200, handled: 0 })
     // The first list waits for the page that sent it, never the job.
-    expect(sent).toEqual([])
+    expect(bird.sent).toEqual([])
   })
 
   it('makes no repeat unless asked, and refuses one that makes no sense', async () => {
@@ -182,7 +162,7 @@ describe('a list that repeats', () => {
     const { save } = await setUp()
     await save()
     await db.delete(members).where(eq(members.id, 1))
-    await db.insert(textOptOuts).values({ wardId: 1, mobile: numberOf(2) })
+    await db.insert(textStops).values({ group: 'ward', mobile: numberOf(2), stopped: true, at: new Date() })
     await db.insert(members).values([person(4), person(5, { textConsentAt: null })])
     goTo(NEXT)
     await Promise.all([run(), run()])
@@ -193,7 +173,7 @@ describe('a list that repeats', () => {
     expect(lists.map((l) => [l.automatic, l.people, l.waiting])).toEqual([[true, 2, 0], [false, 2, 2]])
     goTo('2027-07-15')
     await run()
-    expect(sent).toHaveLength(4)
+    expect(bird.sent).toHaveLength(4)
   })
 
   it('sends a long list in one go', async () => {
@@ -203,7 +183,7 @@ describe('a list that repeats', () => {
     goTo(NEXT)
     expect(await run()).toMatchObject({ status: 200, unfinished: 0 })
     expect(new Set(texted()).size).toBe(53)
-    expect(sent).toHaveLength(53)
+    expect(bird.sent).toHaveLength(53)
   })
 
   it('follows a presidency, a group, picked names and people left out', async () => {
@@ -251,25 +231,24 @@ describe('a list that repeats', () => {
     goTo('2027-03-02')
     await addHours()
     await run()
-    expect(sent).toEqual([])
+    expect(bird.sent).toEqual([])
     expect(await nextOn()).toBe('2027-03-15')
     goTo('2027-03-15')
     await run()
-    expect(sent).toHaveLength(3)
-    expect(sent[0].Body).toMatch(/\/b\/\w+/)
+    expect(bird.sent).toHaveLength(3)
+    expect(bird.sent[0].text).toMatch(/\/b\/\w+/)
   })
 
-  it('tries again the next day when Twilio is down, but not anyone who may have got one', async () => {
+  it('tries again the next day when Bird is down, but not anyone who may have got one', async () => {
     const { save } = await setUp()
     await db.insert(members).values(Array.from({ length: 9 }, (_, i) => person(i + 10)))
     await save()
     goTo(NEXT)
-    twilioIsDown = true
+    bird.next = Array(10).fill(offline)
     expect(await run()).toMatchObject({ status: 500, unfinished: 1 })
-    twilioIsDown = false
     goTo(addDays(NEXT, 1))
     expect(await run()).toMatchObject({ status: 200, unfinished: 0 })
-    expect(sent).toHaveLength(12 - 5)
+    expect(bird.sent).toHaveLength(12 - 5)
   })
 
   it('sends nothing outside its hours or while texting is off', async () => {
@@ -278,9 +257,9 @@ describe('a list that repeats', () => {
     goTo(NEXT, '08:59')
     await run()
     goTo(NEXT)
-    vi.stubEnv('TWILIO_AUTH_TOKEN', '')
+    vi.stubEnv('LIVE_SMS_ENABLED', '')
     await run()
-    expect(sent).toEqual([])
+    expect(bird.sent).toEqual([])
     expect(await nextOn()).toBe(NEXT)
   })
 
@@ -292,7 +271,7 @@ describe('a list that repeats', () => {
     expect((await repeats())[0]).toMatchObject({ nextOn: '2027-02-10', afterNext: '2027-05-10' })
     goTo('2027-02-10')
     await run()
-    expect(sent).toHaveLength(3)
+    expect(bird.sent).toHaveLength(3)
     expect(await nextOn()).toBe('2027-05-10')
   })
 
@@ -304,7 +283,7 @@ describe('a list that repeats', () => {
     expect((await repeats())[0]).toMatchObject({ week: 1, nextOn: '2027-02-07', afterNext: '2027-05-02' })
     goTo('2027-02-07')
     await run()
-    expect(sent).toHaveLength(3)
+    expect(bird.sent).toHaveLength(3)
     expect(await nextOn()).toBe('2027-05-02')
     const cookie = await signInAgain()
     const body = { ...everyone, body: 'Hello', months: 1, week: 5, nextOn: '2027-02-23', was: '2027-05-02' }
@@ -341,11 +320,11 @@ describe('a list that repeats', () => {
     const { repeat, directory } = await json('GET /api/portal/outreach/repeats/1' as 'GET /api/portal/outreach/repeats/:id', { cookie })
     expect(repeat).toMatchObject({ ...withLink, rule: { who: 'picked', changed: [2] }, months: 3, nextOn: NEXT, startsOn: START })
     expect(directory.people).toHaveLength(3)
-    expect(sent).toEqual([])
+    expect(bird.sent).toEqual([])
     goTo(NEXT)
     await run()
     expect(texted()).toEqual([numberOf(2)])
-    expect(sent[0].Body).toContain('Book: https://')
+    expect(bird.sent[0].text).toContain('Book: https://')
     const lists = await db.select().from(outreach).orderBy(asc(outreach.id))
     expect(lists.map((l) => [l.body, l.audience])).toEqual([['Hello', 'Everyone'], [withLink.body, 'Picked names']])
   })
@@ -373,7 +352,7 @@ describe('a list that repeats', () => {
     expect(await nextOn()).toBe('2027-07-15')
     goTo(NEXT)
     await run()
-    expect(sent).toEqual([])
+    expect(bird.sent).toEqual([])
   })
 
   it('stops for good, and keeps the lists it sent', async () => {
@@ -387,7 +366,7 @@ describe('a list that repeats', () => {
     expect(await db.select().from(outreach)).toHaveLength(2)
     goTo('2027-07-15')
     await run()
-    expect(sent).toHaveLength(3)
+    expect(bird.sent).toHaveLength(3)
   })
 
   it('moves on when nobody fits', async () => {

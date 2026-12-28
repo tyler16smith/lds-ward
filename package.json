@@ -26,6 +26,7 @@
     "callings:move": "tsx server/callings-move.ts",
     "ward:add": "tsx server/ward-add.ts",
     "ward:rename": "tsx server/ward-rename.ts",
+    "text:numbers": "tsx server/text-numbers.ts",
     "setup": "npm run db:migrate && npm run db:seed"
   },
   "dependencies": {
@@ -44,7 +45,6 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8",
-    "twilio": "^6.4.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -1,26 +1,29 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm'
+import type { PgColumn } from 'drizzle-orm/pg-core'
 import { HTTPException } from 'hono/http-exception'
 import {
   firstText,
-  signedText,
-  fromTwilioStatus,
   isBadNumber,
-  LATEST_REMINDER,
-  OPTED_OUT_CODE,
+  numberFor,
+  OPTED_OUT,
   remindersFor,
+  signedText,
   TEXT_STEPS,
   toMobile,
+  type NumberGroup,
   type Organization,
   type TextStatus,
 } from '../shared/texting.ts'
 import { bookedText, cancelledText, movedText, reminderText } from '../shared/appointmentTexts.ts'
+import { canSendList } from '../shared/outreach.ts'
 import { sayWhen } from '../shared/time.ts'
 import { after } from './after.ts'
 import { pushAppointments } from './calendars.ts'
 import { db, rowsOf } from './db.ts'
+import { stage } from './host.ts'
 import { limit, type Limit } from './rate-limit.ts'
-import { appointments, leaders, settings, textMessages, textOptOuts, textThreads, wards } from './schema.ts'
-import { cancelText, canText, createText, hasKeys, isReal, readText } from './twilio.ts'
+import { appointments, leaders, settings, textMessages, textStops, textThreads, wards } from './schema.ts'
+import { canText, isReal, sendSms } from './sms.ts'
 import { inWard, wardColumns, wardUrl, type Ward } from './ward.ts'
 
 type Appointment = typeof appointments.$inferSelect
@@ -62,25 +65,48 @@ async function openThread(ward: WardId, mobile: string) {
   return thread.id
 }
 
-export async function isOptedOut(ward: WardId, mobile: string) {
-  const rows = await db.select().from(textOptOuts).where(inWard(textOptOuts, ward, eq(textOptOuts.mobile, mobile)))
+/**
+ * Whether someone replied STOP to every one of these numbers. It names the table of `mobile` itself, because Drizzle
+ * leaves that out when a query has one table, and then one person's STOP would count for everyone.
+ */
+export const stoppedAll = (groups: NumberGroup[], mobile: PgColumn) =>
+  sql<boolean>`(SELECT count(*) = ${groups.length}::int FROM text_stops s
+    WHERE s.stopped AND s.mobile = ${mobile.table}.${sql.identifier(mobile.name)} AND s."group" IN (${sql.join(groups.map((g) => sql`${g}`), sql`, `)}))`
+
+export async function isOptedOut(group: NumberGroup, mobile: string) {
+  const rows = await db
+    .select({ group: textStops.group })
+    .from(textStops)
+    .where(and(eq(textStops.group, group), eq(textStops.mobile, mobile), eq(textStops.stopped, true)))
   return rows.length > 0
+}
+
+/** Everyone in a ward's conversations who replied STOP, as "group number". */
+export async function stoppedNumbers(ward: WardId) {
+  const rows = await db
+    .select({ group: textStops.group, mobile: textStops.mobile })
+    .from(textStops)
+    .innerJoin(textThreads, eq(textThreads.mobile, textStops.mobile))
+    .where(inWard(textThreads, ward, eq(textStops.stopped, true)))
+  return new Set(rows.map(({ group, mobile }) => `${group} ${mobile}`))
 }
 
 // Opt-outs
 
-/** Twilio doesn't cancel scheduled texts when someone replies STOP, so we do. */
-export async function optOut(ward: WardId, mobile: string) {
-  await db.insert(textOptOuts).values({ wardId: ward.id, mobile }).onConflictDoNothing()
-  const threads = db
-    .select({ id: textThreads.id })
-    .from(textThreads)
-    .where(inWard(textThreads, ward, eq(textThreads.mobile, mobile)))
-  await cancelScheduled(inArray(textMessages.threadId, threads))
-}
-
-export async function optBackIn(ward: WardId, mobile: string) {
-  await db.delete(textOptOuts).where(inWard(textOptOuts, ward, eq(textOptOuts.mobile, mobile)))
+/** Saves STOP or START to one number. They can arrive late or twice, so an older one never undoes a newer one. */
+export async function setOptOut(group: NumberGroup, mobile: string, stopped: boolean, at: Date) {
+  await db
+    .insert(textStops)
+    .values({ group, mobile, stopped, at })
+    .onConflictDoUpdate({
+      target: [textStops.group, textStops.mobile],
+      set: { stopped, at },
+      setWhere: lte(textStops.at, at),
+    })
+  if (!(await isOptedOut(group, mobile))) return
+  // Every ward's, because they share the number.
+  const threads = db.select({ id: textThreads.id }).from(textThreads).where(eq(textThreads.mobile, mobile))
+  await cancelWaiting(and(inArray(textMessages.threadId, threads), eq(textMessages.numberGroup, group)))
 }
 
 // Statuses
@@ -94,30 +120,23 @@ const stepOf = sql.join(
   sql` `,
 )
 
-type Update = { status: TextStatus | null; sid?: string | null; errorCode?: number | null }
+type Update = { status: TextStatus; providerId?: string | null; error?: string | null }
 
-/** Records what Twilio said about a text. Updates arrive out of order, so it never goes back a step. */
-export async function moveForward(which: SQL | undefined, { status, sid = null, errorCode = null }: Update) {
-  const later = status
-    ? sql`(${stepOf} < ${sql.raw(String(TEXT_STEPS[status]))} OR (${textMessages.status} = 'unknown' AND ${status}::text = 'queued'))`
-    : sql`false`
+/** Records what Bird said about a text. Updates arrive out of order, so it never goes back a step. */
+export async function moveForward(which: SQL | undefined, { status, providerId = null, error = null }: Update, at = new Date()) {
+  const later = sql`(${stepOf} < ${sql.raw(String(TEXT_STEPS[status]))} OR (${textMessages.status} = 'unknown' AND ${status}::text = 'queued'))`
   const [row] = await db
     .update(textMessages)
     .set({
-      twilioSid: sql`COALESCE(${textMessages.twilioSid}, ${sid}::text)`,
+      providerId: sql`COALESCE(${textMessages.providerId}, ${providerId}::text)`,
       status: sql`CASE WHEN ${later} THEN ${status}::text ELSE ${textMessages.status} END`,
-      errorCode: sql`CASE WHEN ${later} THEN ${errorCode}::int ELSE ${textMessages.errorCode} END`,
+      error: sql`CASE WHEN ${later} THEN ${error}::text ELSE ${textMessages.error} END`,
     })
     .where(which)
-    .returning({
-      id: textMessages.id,
-      status: textMessages.status,
-      sid: textMessages.twilioSid,
-      threadId: textMessages.threadId,
-    })
-  if (row && errorCode === OPTED_OUT_CODE) {
+    .returning({ status: textMessages.status, threadId: textMessages.threadId, group: textMessages.numberGroup })
+  if (row?.group && error === OPTED_OUT) {
     const [thread] = await db.select().from(textThreads).where(eq(textThreads.id, row.threadId))
-    if (thread) await optOut({ id: thread.wardId }, thread.mobile)
+    if (thread) await setOptOut(row.group, thread.mobile, true, at)
   }
   return row
 }
@@ -126,72 +145,81 @@ const isText = (id: number) => eq(textMessages.id, id)
 
 // Sending
 
-/** Hands a saved text to Twilio and records what happened. */
-async function deliver({ id, mobile, body, sendAt }: { id: number; mobile: string; body: string; sendAt: Date | null }) {
+/** Which text this is, in what Bird sends back. The test copy can use the same Bird account, so it says which site too. */
+const nameOf = (id: number) => `${stage()}-${id}`
+/** Our id from that name, or null if it's another site's. */
+export const textNamed = (name: unknown) => {
+  const [site, id] = typeof name === 'string' ? name.split('-') : []
+  return site === stage() && /^\d{1,9}$/.test(id ?? '') ? Number(id) : null
+}
+
+/** After this many times that Bird was too busy, we give up. */
+const MOST_TRIES = 5
+
+type Saved = { id: number; tries: number; ward: Pick<Ward, 'id'>; group: NumberGroup; mobile: string; body: string }
+
+/** Hands a saved text to Bird and records what happened. It has to be claimed first: its status is "queued". */
+async function deliver({ id, tries, ward, group, mobile, body }: Saved): Promise<TextStatus> {
   if (!isReal(mobile)) {
     await moveForward(isText(id), { status: 'simulated' })
     return 'simulated'
   }
-  const answer = await createText({ id, to: mobile, body, sendAt })
-  if (!answer.ok) console.error(`Text ${id} not accepted: Twilio error ${answer.errorCode ?? 'unknown'}`)
-  if (!answer.ok && !answer.refused) {
-    // It may have gone out, so it's never sent again on its own. Twilio may already have told us more.
-    await db
-      .update(textMessages)
-      .set({ status: 'unknown' })
-      .where(and(isText(id), eq(textMessages.status, 'queued')))
-    return 'unknown'
+  const sent = await sendSms({ ward, group, to: mobile, body, key: `${nameOf(id)}-${tries}`, about: nameOf(id) })
+  if (sent.answer === 'accepted') {
+    return (await moveForward(isText(id), { status: 'queued', providerId: sent.id }))?.status ?? 'unknown'
   }
-  const row = await moveForward(isText(id), {
-    status: answer.ok ? fromTwilioStatus(answer.status ?? '') : 'failed',
-    sid: answer.sid,
-    errorCode: answer.errorCode,
-  })
-  // The appointment was moved or cancelled while Twilio was answering.
-  if (row?.status === 'cancelling' && row.sid) await confirmCancel({ id, sid: row.sid })
-  return row?.status ?? 'unknown'
+  console.error(`Text ${id} not accepted: ${sent.answer === 'refused' ? sent.error : sent.answer}`)
+  if (sent.answer === 'refused' || (sent.answer === 'later' && tries + 1 >= MOST_TRIES)) {
+    return (await moveForward(isText(id), { status: 'failed', error: sent.answer === 'refused' ? sent.error : 'busy' }))?.status ?? 'unknown'
+  }
+  // If we can't tell, it's never sent again on its own. Bird's webhook may already have told us more.
+  const [row] = await db
+    .update(textMessages)
+    .set(
+      sent.answer === 'later'
+        ? { status: 'waiting', tries: tries + 1, claimedAt: null, sendAt: new Date(Date.now() + sent.seconds * 1000) }
+        : { status: 'unknown' },
+    )
+    .where(and(isText(id), eq(textMessages.status, 'queued'), isNull(textMessages.providerId)))
+    .returning({ status: textMessages.status })
+  return row?.status ?? 'queued'
 }
 
 /** Texts that reached someone, or are on their way. */
-const gotOne = and(
-  eq(textMessages.direction, 'out'),
-  notInArray(textMessages.status, ['failed', 'unknown', 'cancelling', 'cancelled']),
-)
+const gotOne = and(eq(textMessages.direction, 'out'), notInArray(textMessages.status, ['failed', 'unknown', 'cancelled']))
 
 /** When a text went, or will go. */
 const wentAt = sql`COALESCE(${textMessages.sendAt}, ${textMessages.createdAt})`
 
-/** Numbers that have had a text from us, so their next one doesn't need an introduction. */
-export async function textedNumbers(ward: WardId) {
+/** People who have had a text from every one of these numbers, so their next one doesn't need an introduction. */
+export async function textedNumbers(ward: WardId, groups: NumberGroup[]) {
   const rows = await db
-    .selectDistinct({ mobile: textThreads.mobile })
+    .select({ mobile: textThreads.mobile })
     .from(textThreads)
     .innerJoin(textMessages, eq(textMessages.threadId, textThreads.id))
-    .where(inWard(textThreads, ward, gotOne))
+    .where(inWard(textThreads, ward, gotOne, inArray(textMessages.numberGroup, groups)))
+    .groupBy(textThreads.mobile)
+    .having(sql`count(DISTINCT ${textMessages.numberGroup}) = ${groups.length}::int`)
   return new Set(rows.map((r) => r.mobile))
 }
 
 /**
- * Adds who it's from, and how to stop if it's the first text they'd get from us. In a back-and-forth, only the
- * first of a leader's answers that day says who it's from, unless another group has texted in between.
+ * Adds who it's from, and how to stop if it's the first text they'd get from this number. In a back-and-forth,
+ * only the first of a leader's answers that day says who it's from.
  */
-async function withIntro(ward: WardId, threadId: number, body: string, from: { organization: Organization | null; talking: boolean }) {
-  const [[before], [last], [site]] = await Promise.all([
+async function withIntro(ward: WardId, threadId: number, body: string, group: NumberGroup, talking = false) {
+  const fromHere = inWard(textMessages, ward, eq(textMessages.threadId, threadId), eq(textMessages.numberGroup, group), gotOne)
+  const [[before], [recent], [site]] = await Promise.all([
+    db.select({ id: textMessages.id }).from(textMessages).where(fromHere).limit(1),
     db
       .select({ id: textMessages.id })
       .from(textMessages)
-      .where(and(eq(textMessages.threadId, threadId), gotOne))
-      .limit(1),
-    db
-      .select({ organization: textMessages.organization, recent: sql<boolean>`${wentAt} > now() - interval '1 day'` })
-      .from(textMessages)
-      .where(and(eq(textMessages.threadId, threadId), gotOne, sql`${wentAt} <= now()`))
-      .orderBy(desc(wentAt), desc(textMessages.id))
+      .where(and(fromHere, sql`${wentAt} BETWEEN now() - interval '1 day' AND now()`))
       .limit(1),
     db.select({ wardName: settings.wardName }).from(settings).where(eq(settings.id, ward.id)),
   ])
-  if (before && from.talking && last?.recent && last.organization === from.organization) return body
-  return before ? signedText(from.organization, body) : firstText(site?.wardName ?? 'your ward', from.organization, body)
+  if (recent && talking) return body
+  return before ? signedText(group, body) : firstText(site?.wardName ?? 'your ward', group, body)
 }
 
 /**
@@ -204,63 +232,102 @@ export async function sendText({
   mobile,
   body,
   talking = false,
+  group,
   ...about
-}: { ward: Ward; mobile: string; body: string; /** A leader typing in a conversation. */ talking?: boolean } & Pick<
+}: {
+  ward: Ward
+  mobile: string
+  body: string
+  /** A leader typing in a conversation. */
+  talking?: boolean
+  /** The number it goes from, if it isn't the organization's usual one. */
+  group?: NumberGroup
+} & Pick<
   typeof textMessages.$inferInsert,
   'kind' | 'authorId' | 'appointmentId' | 'recipientId'
 > & { organization: Organization | null }) {
-  if (!canText(ward, mobile) || (await isOptedOut(ward, mobile))) return null
+  const from = group ?? numberFor(about.organization)
+  if (!canText(ward, mobile) || (await isOptedOut(from, mobile))) return null
   const threadId = await openThread(ward, mobile)
-  const text = await withIntro(ward, threadId, body, { organization: about.organization, talking })
+  const text = await withIntro(ward, threadId, body, from, talking)
   // Saved first, so a text that goes out always shows in the conversation.
   const [row] = await db
     .insert(textMessages)
-    .values({ ...about, wardId: ward.id, threadId, direction: 'out', body: text, status: 'queued' })
+    .values({ ...about, wardId: ward.id, threadId, direction: 'out', body: text, numberGroup: from, status: 'queued', claimedAt: new Date() })
     .onConflictDoNothing({ target: textMessages.recipientId })
     .returning({ id: textMessages.id })
   if (!row) return null
-  return deliver({ id: row.id, mobile, body: text, sendAt: null })
+  return deliver({ id: row.id, tries: 0, ward, group: from, mobile, body: text })
 }
 
-// Scheduled texts
+// Texts that wait
 
-/** Asks Twilio to cancel. If it won't say yes, finds out whether the text already went. */
-async function confirmCancel({ id, sid }: { id: number; sid: string }) {
-  let answer = await cancelText(sid)
-  if (!answer.ok) answer = await readText(sid)
-  // Twilio has no such text, so nothing is coming.
-  const gone = answer.refused && answer.errorCode === 20404
-  await moveForward(isText(id), {
-    status: gone ? 'cancelled' : answer.ok ? fromTwilioStatus(answer.status ?? '') : null,
-    errorCode: gone ? null : answer.errorCode,
-  })
-}
+/** Cancels texts that haven't gone out. */
+const cancelWaiting = (which: SQL | undefined) =>
+  db.update(textMessages).set({ status: 'cancelled' }).where(and(which, eq(textMessages.status, 'waiting')))
 
-/** Cancels texts that haven't gone out. They're marked first, so one that Twilio doesn't confirm is tried again daily. */
-async function cancelScheduled(which: SQL | undefined) {
-  const rows = await db
-    .update(textMessages)
-    .set({ status: sql`CASE WHEN ${textMessages.status} = 'simulated' THEN 'cancelled' ELSE 'cancelling' END` })
-    .where(
-      and(
-        which,
-        gt(textMessages.sendAt, new Date()),
-        inArray(textMessages.status, ['queued', 'unknown', 'scheduled', 'cancelling', 'simulated']),
-      ),
+const BATCH = 20
+
+/** Takes the next texts that are due in one statement, so two runs never take the same ones. */
+async function claimDue() {
+  const result = await db.execute(sql`
+    UPDATE text_messages SET status = 'queued', claimed_at = now()
+    WHERE id IN (
+      SELECT id FROM text_messages WHERE status = 'waiting' AND send_at <= ${new Date().toISOString()}::timestamptz
+        ${canSendList() ? sql`` : sql`AND kind <> 'list'`}
+      ORDER BY send_at, id LIMIT ${BATCH} FOR UPDATE SKIP LOCKED
     )
-    .returning({ id: textMessages.id, sid: textMessages.twilioSid, status: textMessages.status })
-  await Promise.all(rows.map(({ id, sid, status }) => status === 'cancelling' && sid && confirmCancel({ id, sid })))
+    RETURNING id
+  `)
+  return rowsOf<{ id: number }>(result).map((r) => r.id)
 }
 
-/** Tries again to cancel texts that Twilio hadn't confirmed. */
-export async function retryCancels() {
-  const rows = await db.select().from(textMessages).where(eq(textMessages.status, 'cancelling'))
-  for (const { id, twilioSid, sendAt } of rows) {
-    if (twilioSid) await confirmCancel({ id, sid: twilioSid })
-    // Twilio never told us its id, and by now it went out or it didn't.
-    else if (sendAt && sendAt < new Date()) await db.update(textMessages).set({ status: 'unknown' }).where(isText(id))
+const MINUTE = 60 * 1000
+/** How late a text can go out and still make sense. */
+const LATEST = { hour: 40 * MINUTE, day: 12 * 60 * MINUTE, other: 24 * 60 * MINUTE }
+
+/** Sends one that was just claimed, unless something changed while it waited. */
+async function sendClaimed(id: number) {
+  // Any ward's, because no leader is asking. It goes out as its own ward.
+  const [row] = await db
+    .select({ text: textMessages, mobile: textThreads.mobile, ward: wardColumns, appointment: appointments })
+    .from(textMessages)
+    .innerJoin(textThreads, eq(textThreads.id, textMessages.threadId))
+    .innerJoin(wards, eq(wards.id, textMessages.wardId))
+    .leftJoin(appointments, eq(appointments.id, textMessages.appointmentId))
+    .where(isText(id))
+  if (!row) return false
+  const { text, mobile, ward, appointment } = row
+  const { reminder, sendAt, body, tries } = text
+  const group = text.numberGroup ?? numberFor(text.organization)
+  const late = sendAt !== null && Date.now() - sendAt.getTime() > LATEST[reminder ?? 'other']
+  const pointless = reminder !== null && (!appointment?.startsAt || appointment.status !== 'booked' || !appointment.textsOk || appointment.startsAt <= new Date())
+  const stop = !canText(ward, mobile) ? 'stopped' : (await isOptedOut(group, mobile)) ? OPTED_OUT : late || pointless ? 'too_late' : null
+  if (stop) {
+    // A reminder that never went isn't worth showing. Anything else was meant to be read, so a leader sees that it wasn't.
+    await moveForward(isText(id), reminder ? { status: 'cancelled' } : { status: 'failed', error: stop })
+    return false
   }
-  return rows.length
+  await deliver({ id, tries, ward, group, mobile, body })
+  return true
+}
+
+/** Sends every text that's due. Safe to run twice at once. */
+export async function sendDueTexts(stopAt: number) {
+  let sent = 0
+  while (Date.now() < stopAt) {
+    const ids = await claimDue()
+    if (ids.length === 0) break
+    for (const id of ids) {
+      try {
+        if (await sendClaimed(id)) sent++
+      } catch (err) {
+        // It stays claimed, and giveUpOnQueued() marks it later. It may have gone out.
+        console.error(`Text ${id} failed: ${err instanceof Error ? err.name : 'unknown error'}`)
+      }
+    }
+  }
+  return sent
 }
 
 const withLeader = ({ leaderName }: Appointment) => (leaderName ? ` with ${leaderName}` : '')
@@ -270,7 +337,7 @@ const changeLink = (ward: Ward, { manageToken }: Appointment) =>
 const wardAddress = async (ward: WardId) =>
   (await db.select({ address: settings.address }).from(settings).where(eq(settings.id, ward.id)))[0]?.address
 
-/** Hands an appointment's reminders to Twilio, leaving out any it already has. Safe to run again. */
+/** Saves an appointment's reminders to send later, leaving out any it already has. Safe to run again. */
 export async function scheduleReminders(id: number) {
   const [row] = await db
     .select({ appointment: appointments, organization: leaders.organization, ward: wardColumns })
@@ -284,7 +351,8 @@ export async function scheduleReminders(id: number) {
   const mobile = toMobile(phone)
   if (!startsAt || status !== 'booked' || !textsOk || !mobile || !canText(ward, mobile)) return 0
   const wanted = remindersFor(startsAt)
-  if (wanted.length === 0 || (await isOptedOut(ward, mobile))) return 0
+  const group = numberFor(organization)
+  if (wanted.length === 0 || (await isOptedOut(group, mobile))) return 0
 
   const threadId = await openThread(ward, mobile)
   const had = await db
@@ -295,35 +363,31 @@ export async function scheduleReminders(id: number) {
   let scheduled = 0
   for (const { reminder, sendAt } of wanted) {
     // Trying a number that can't get texts would fail the same way every day.
-    if (had.some((t) => t.reminder === reminder && t.status === 'failed' && isBadNumber(t.errorCode))) continue
+    if (had.some((t) => t.reminder === reminder && t.status === 'failed' && isBadNumber(t.error))) continue
     const body = await withIntro(
       ward,
       threadId,
       reminderText(reminder, { leaderName: appointment.leaderName, startsAt, address, changeLink: changeLink(ward, appointment) }),
-      { organization, talking: false },
+      group,
     )
     // Only if the appointment is still at this time. Someone may have moved it a moment ago,
     // and the index on reminders stops two of the same.
     const saved = await db.execute(sql`
-      INSERT INTO text_messages (ward_id, thread_id, direction, body, kind, reminder, appointment_id, organization, status, send_at)
+      INSERT INTO text_messages (ward_id, thread_id, direction, body, kind, reminder, appointment_id, organization, number_group, status, send_at)
       SELECT ward_id, ${threadId}::int, 'out', ${body}::text, 'automatic', ${reminder}::text, id,
-        (SELECT organization FROM leaders WHERE leaders.id = leader_id), 'queued', ${sendAt.toISOString()}::timestamptz
+        (SELECT organization FROM leaders WHERE leaders.id = leader_id), ${group}::text, 'waiting', ${sendAt.toISOString()}::timestamptz
       FROM appointments
       WHERE id = ${id} AND status = 'booked' AND texts_ok AND starts_at = ${startsAt.toISOString()}::timestamptz
         AND leader_id IS NOT DISTINCT FROM ${appointment.leaderId}::int
       ON CONFLICT DO NOTHING RETURNING id
     `)
-    const [row] = rowsOf<{ id: number }>(saved)
-    if (!row) continue
-    await deliver({ id: row.id, mobile, body, sendAt })
-    scheduled++
+    scheduled += rowsOf(saved).length
   }
   return scheduled
 }
 
-/** Adds reminders that weren't in range when the appointment was booked, or that failed. */
+/** Adds reminders that are missing, because one failed or texting was off when the appointment was booked. */
 export async function scheduleMissingReminders() {
-  const now = new Date()
   const rows = await db
     .select({ id: appointments.id })
     .from(appointments)
@@ -331,9 +395,7 @@ export async function scheduleMissingReminders() {
       and(
         eq(appointments.status, 'booked'),
         eq(appointments.textsOk, true),
-        gt(appointments.startsAt, now),
-        // The day-before reminder comes into range a day later than its appointment.
-        lt(appointments.startsAt, new Date(now.getTime() + LATEST_REMINDER + 24 * 60 * 60 * 1000)),
+        gt(appointments.startsAt, new Date()),
       ),
     )
     .orderBy(asc(appointments.startsAt))
@@ -401,12 +463,12 @@ export async function appointmentChanged(
     after('Updating calendars', () => pushAppointments({ wardId: ward.id }))
     if (!appointment.startsAt) return false
     // The old reminders go first, even if nothing else here works.
-    if (change !== 'booked') await cancelScheduled(eq(textMessages.appointmentId, id))
+    if (change !== 'booked') await cancelWaiting(eq(textMessages.appointmentId, id))
     const mobile = toMobile(appointment.phone)
     if (!mobile) return false
 
     const { event, text } = wording(ward, change, appointment, appointment.startsAt, await wardAddress(ward))
-    const mayText = appointment.textsOk && canText(ward, mobile) && !(await isOptedOut(ward, mobile))
+    const mayText = appointment.textsOk && canText(ward, mobile) && !(await isOptedOut(numberFor(organization), mobile))
     if (mayText) await openThread(ward, mobile)
     // The line shows only in a conversation that exists. Booking alone doesn't start one.
     await db.execute(sql`
@@ -430,13 +492,9 @@ export async function appointmentChanged(
   }
 }
 
-/**
- * Before a member is deleted: their texts are deleted too, and we couldn't cancel one we'd forgotten.
- * Returns false if Twilio hasn't confirmed yet, so it's worth trying again.
- */
+/** Before a member is deleted: their texts are deleted too, and the daily job would set their reminders again. */
 export async function stopTextsFor(memberId: number) {
   const threads = db.select({ id: textThreads.id }).from(textThreads).where(eq(textThreads.memberId, memberId))
-  // Or the daily job would set their reminders again.
   const texted = db
     .select({ id: textMessages.appointmentId })
     .from(textMessages)
@@ -445,29 +503,7 @@ export async function stopTextsFor(memberId: number) {
     .update(appointments)
     .set({ textsOk: false })
     .where(or(eq(appointments.memberId, memberId), inArray(appointments.id, texted)))
-  await cancelScheduled(inArray(textMessages.threadId, threads))
-  const stuck = await db
-    .select({ id: textMessages.id })
-    .from(textMessages)
-    .where(
-      and(
-        inArray(textMessages.threadId, threads),
-        eq(textMessages.status, 'cancelling'),
-        // Without Twilio's id we can never cancel it, so don't keep someone from being deleted.
-        isNotNull(textMessages.twilioSid),
-        gt(textMessages.sendAt, new Date()),
-      ),
-    )
-  return stuck.length === 0 || !hasKeys()
-}
-
-/** Which of these appointments have a reminder that Twilio hasn't agreed to cancel. */
-export async function stuckReminders(ward: WardId) {
-  const rows = await db
-    .select({ appointmentId: textMessages.appointmentId })
-    .from(textMessages)
-    .where(inWard(textMessages, ward, eq(textMessages.status, 'cancelling'), gt(textMessages.sendAt, new Date())))
-  return new Set(rows.map((r) => r.appointmentId))
+  await cancelWaiting(inArray(textMessages.threadId, threads))
 }
 
 /** A text saved but never answered for, because the server stopped partway. */
@@ -479,8 +515,8 @@ export async function giveUpOnQueued() {
     .where(
       and(
         eq(textMessages.status, 'queued'),
-        isNull(textMessages.twilioSid),
-        lt(textMessages.createdAt, hourAgo),
+        isNull(textMessages.providerId),
+        lt(sql`COALESCE(${textMessages.claimedAt}, ${textMessages.createdAt})`, sql`${hourAgo.toISOString()}::timestamptz`),
       ),
     )
     .returning({ id: textMessages.id })

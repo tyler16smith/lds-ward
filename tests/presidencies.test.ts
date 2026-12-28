@@ -1,8 +1,6 @@
-import { asc, eq, sql } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
-import webhooks from 'twilio/lib/webhooks/webhooks.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { app } from '../server/app.ts'
 import { db } from '../server/db.ts'
 import {
   appointments,
@@ -20,54 +18,24 @@ import {
   textMessages,
 } from '../server/schema.ts'
 import { addDays, wardInstant, wardToday, weekday } from '../shared/time.ts'
+import { startBird, textIn } from './bird.ts'
 import { addAccount, call, json, leader, resetDatabase, signIn } from './helpers.ts'
 
-const SITE = 'https://ward.example'
 const DAY = addDays(wardToday(), 7)
 const at = (clock: string) => wardInstant(DAY, clock)
 const SAM = '+18015550101'
 const ANN = '+18015550102'
 
-let sids = 0
 beforeEach(async () => {
   await resetDatabase()
   vi.useFakeTimers({ toFake: ['Date'], now: wardInstant(wardToday(), '12:00') })
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (_url: string, init: RequestInit) => {
-      const scheduled = String(init.body ?? '').includes('SendAt')
-      return new Response(JSON.stringify({ sid: `SM${++sids}`, status: scheduled ? 'scheduled' : 'accepted' }), { status: 201 })
-    }),
-  )
-  for (const [name, value] of Object.entries({
-    VERCEL_ENV: 'production',
-    APP_URL: SITE,
-    TWILIO_ACCOUNT_SID: 'AC1',
-    TWILIO_AUTH_TOKEN: 'token',
-    TWILIO_MESSAGING_SERVICE_SID: 'MG1',
-  })) {
-    vi.stubEnv(name, value)
-  }
+  await startBird()
 })
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
-
-async function textIn(From: string, Body: string) {
-  const path = '/api/twilio/inbound'
-  const params = { AccountSid: 'AC1', MessageSid: `IN${++sids}`, From, To: '+18015559999', Body, NumMedia: '0' }
-  const res = await app.request(SITE + path, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'X-Twilio-Signature': webhooks.getExpectedTwilioSignature('token', SITE + path, params),
-    },
-    body: new URLSearchParams(params).toString(),
-  })
-  expect(res.status).toBe(200)
-}
 
 /** A bishop and two presidencies, each with a leader, a type, hours, a date change and a booking. Ids go 1, 2, 3. */
 async function setUp() {
@@ -108,9 +76,6 @@ async function setUp() {
   }
   return { bishop, eq, rs, list }
 }
-
-/** Everything said so far was a week ago, so what's said next isn't confused with it. */
-const aWeekLater = () => db.execute(sql`UPDATE text_messages SET created_at = created_at - interval '7 days'`)
 
 const threads = async (cookie: string) => (await json('GET /api/portal/messages', { cookie })).threads
 const bodies = async (cookie: string, id: number) => {
@@ -265,23 +230,21 @@ describe('a presidency’s texts', () => {
     expect(await threads(elders)).toEqual([])
     expect(await bodies(elders, 1)).toBe(404)
 
-    // The bishop and the elders both just texted, so nobody can tell who this answers.
+    // The number they text says who it's for, even if someone else texted them since.
     await list(elders, [1], 2)
-    await textIn(SAM, 'For one of them')
+    await textIn(SAM, 'For the bishop too')
     expect(await bodies(elders, 1)).toEqual([expect.stringContaining('/b/')])
-    expect(await bodies(bishop, 1)).toContain('For one of them')
+    expect(await bodies(bishop, 1)).toContain('For the bishop too')
 
-    await aWeekLater()
-    await textIn(SAM, 'For the elders')
+    await textIn(SAM, 'For the elders', { to: 'elders_quorum' })
     expect(await threads(elders)).toMatchObject([{ id: 1, unread: true, last: { body: 'For the elders' } }])
     expect(await bodies(elders, 1)).toEqual([expect.stringContaining('/b/'), 'For the elders'])
     expect(await bodies(rs, 1)).toBe(404)
 
-    // Once the bishop writes, the next reply is his.
     await call('POST', '/api/portal/messages/1', { cookie: bishop, body: { body: 'Can you come Sunday?' } })
     await textIn(SAM, 'Private answer')
     expect(await threads(elders)).toMatchObject([{ last: { body: 'For the elders' } }])
-    expect(JSON.stringify(await bodies(elders, 1))).not.toMatch(/Private|Sunday|bishop|Before|one of them/)
+    expect(JSON.stringify(await bodies(elders, 1))).not.toMatch(/Private|Sunday|bishop|Before/)
     expect(await bodies(bishop, 1)).toHaveLength(8)
   })
 
@@ -299,9 +262,8 @@ describe('a presidency’s texts', () => {
     await call('POST', '/api/portal/messages/1', { cookie: bishop, body: { body: 'Hi' } })
     await textIn(SAM, 'To the bishop')
     expect(await replied()).toBe(false)
-    await aWeekLater()
     await call('POST', '/api/portal/messages/1', { cookie: elders, body: { body: 'Hi again' } })
-    await textIn(SAM, 'To the elders')
+    await textIn(SAM, 'To the elders', { to: 'elders_quorum' })
     expect(await replied()).toBe(true)
   })
 
@@ -339,9 +301,9 @@ describe('a presidency’s texts', () => {
   it('marking all as read touches only what they can see', async () => {
     const { bishop, eq: elders, rs, list } = await setUp()
     await list(elders, [1], null)
-    await textIn(SAM, 'Hi elders')
+    await textIn(SAM, 'Hi elders', { to: 'elders_quorum' })
     await list(rs, [2], null)
-    await textIn(ANN, 'Hi sisters')
+    await textIn(ANN, 'Hi sisters', { to: 'relief_society' })
     await call('POST', '/api/portal/messages/read', { cookie: elders })
     expect((await threads(elders)).map((t) => t.unread)).toEqual([false])
     expect((await threads(rs)).map((t) => t.unread)).toEqual([true])

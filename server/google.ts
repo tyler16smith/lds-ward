@@ -1,9 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { CALENDAR_NAME, ON_CALENDAR, type GoogleMode } from '../shared/calendars.ts'
 import { WARD_TIME_ZONE } from '../shared/time.ts'
-import { stage } from './host.ts'
+import { appUrl, stage } from './host.ts'
 import { canSeal } from './seal.ts'
-import { appUrl } from './twilio.ts'
 
 /**
  * Google Calendar's API. The two permissions we ask for only let us manage calendars we made, and

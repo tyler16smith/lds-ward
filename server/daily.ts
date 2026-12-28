@@ -3,7 +3,7 @@ import { syncCalendars } from './calendars.ts'
 import { db } from './db.ts'
 import { purgeLimits } from './rate-limit.ts'
 import { appointments, outreach, sessions, textMessages, textThreads } from './schema.ts'
-import { giveUpOnQueued, retryCancels, scheduleMissingReminders } from './texting.ts'
+import { giveUpOnQueued, scheduleMissingReminders } from './texting.ts'
 
 const DAY = 24 * 60 * 60 * 1000
 const daysAgo = (days: number) => new Date(Date.now() - days * DAY)
@@ -44,7 +44,6 @@ async function deleteOldSessions() {
 }
 
 const steps = {
-  cancelsTried: retryCancels,
   remindersSet: scheduleMissingReminders,
   textsGivenUpOn: giveUpOnQueued,
   listsDeleted: deleteOldLists,

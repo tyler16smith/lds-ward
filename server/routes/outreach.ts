@@ -3,7 +3,7 @@ import type { Hono } from 'hono'
 import { listInput, listTestInput, repeatInput, skipInput } from '../../shared/inputs.ts'
 import { presidencyOf } from '../../shared/permissions.ts'
 import { canSendList, fillIn, hasBooked, LIST_HOURS, repeatStart, whoGetsRepeat, whyNotNextOn } from '../../shared/outreach.ts'
-import { NO_TEXT_REASONS, whyNoText } from '../../shared/texting.ts'
+import { NO_TEXT_REASONS, numberForList, numbersOf, whyNoText } from '../../shared/texting.ts'
 import { wardToday } from '../../shared/time.ts'
 import { db, rowsOf } from '../db.ts'
 import { badRequest, conflict, only, unavailable } from '../http.ts'
@@ -24,7 +24,7 @@ import { leaderRoute } from '../route.ts'
 import { appointmentTypes, outreach, outreachRecipients, outreachRepeats, portalUsers } from '../schema.ts'
 import { sendText } from '../texting.ts'
 import { INVITE_LENGTH } from '../tokens.ts'
-import { textingMode, whyNotInTest } from '../twilio.ts'
+import { textingMode, whyNotInTest } from '../sms.ts'
 import { inWard, settingsOf, wardUrl, type Ward } from '../ward.ts'
 
 const ok = { ok: true } as const
@@ -128,7 +128,7 @@ export function registerOutreachRoutes(app: Hono) {
       db.select({ outreachId: outreachRecipients.outreachId, memberId: outreachRecipients.memberId })
         .from(outreachRecipients)
         .where(inWard(outreachRecipients, ward)),
-      membersToText(ward),
+      membersToText(ward, numbersOf(presidency)),
       repeatsFor(ward, presidency),
     ])
     const booked = await bookingsByMember(ward, people, presidency)
@@ -216,7 +216,7 @@ export function registerOutreachRoutes(app: Hono) {
   leaderRoute(app, 'POST /api/portal/outreach/test', 'messages', { input: listTestInput }, async ({ body, user, ward }) => {
     mustBeOn(ward)
     const presidency = presidencyOf(user.role)
-    const person = (await membersToText(ward)).find(
+    const person = (await membersToText(ward, numbersOf(presidency))).find(
       (m) => m.id === body.memberId && (!presidency || m.organization === presidency),
     )
     const { name, mobile, ...rest } = only(person ? [person] : [], 'That member no longer exists.')
@@ -230,10 +230,11 @@ export function registerOutreachRoutes(app: Hono) {
       kind: 'person',
       authorId: user.id,
       organization: presidency,
+      group: numberForList(presidency, body.typeId ?? null),
     })
     if (status === null) throw conflict(`You can’t text them: ${NO_TEXT_REASONS.opted_out}.`)
-    if (status === 'failed' || status === 'unknown') {
-      throw unavailable('Twilio didn’t take the test. Open their conversation under Messages to see why.')
+    if (status !== 'queued' && status !== 'sent' && status !== 'delivered' && status !== 'simulated') {
+      throw unavailable('The test didn’t go out. Open their conversation under Messages to see why.')
     }
     return ok
   })

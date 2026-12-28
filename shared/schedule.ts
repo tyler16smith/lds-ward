@@ -2,7 +2,7 @@ import { addDays, wardInstant, wardToday, weekday } from './time.ts'
 
 /** Members can't book closer than this, so leaders have warning. */
 export const NOTICE_HOURS = 12
-/** How far ahead members can book. Twilio schedules reminders at most 35 days ahead, so keep this under that. */
+/** How far ahead members can book. */
 export const DAYS_AHEAD = 28
 
 const MINUTE = 60 * 1000

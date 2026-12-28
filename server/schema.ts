@@ -12,6 +12,7 @@ import {
   text,
   time,
   timestamp,
+  unique,
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
@@ -19,7 +20,7 @@ import type { Role } from '../shared/permissions.ts'
 import { VACANT, type Area } from '../shared/callings.ts'
 import type { SurveyPayload } from '../shared/inputs.ts'
 import type { RepeatRule, SkipReason } from '../shared/outreach.ts'
-import type { Gender, Organization, TextStatus } from '../shared/texting.ts'
+import type { Gender, NumberGroup, Organization, TextStatus } from '../shared/texting.ts'
 
 // Change a table here, then run `npm run db:generate` and commit the migration.
 // Never edit a migration that has already been merged.
@@ -31,7 +32,7 @@ export const wards = pgTable(
     id: serial('id').primaryKey(),
     // Always has a hyphen, so it can't be mistaken for a page. See shared/wards.ts.
     slug: text('slug').notNull().unique(),
-    // We have one phone number, so only one ward can have texting. The index below makes sure of it,
+    // A reply can only go to one ward for now, so only one can have texting. The index below makes sure of it,
     // because a reply to a shared number wouldn't say which ward it's for.
     texting: boolean('texting').notNull().default(false),
     // Whether the front page shows it. A ward that signed itself up isn't, because anyone could make up a name.
@@ -423,8 +424,11 @@ export const portalUsers = pgTable('portal_users', {
   alertsOkAt: timestamp('alerts_ok_at', { withTimezone: true }),
   // Gets the alerts that belong to nobody else in their group.
   alertBackup: boolean('alert_backup').notNull().default(false),
-  // When their newest alert went, or will go if it's still to come, and Twilio's id for one still to come.
+  // When their newest alert went, or will go if it's still to come.
   alertedAt: timestamp('alerted_at', { withTimezone: true }),
+  /** Whether an alert is still to come, at `alertedAt`. */
+  alertWaiting: boolean('alert_waiting').notNull().default(false),
+  // From Twilio. Not used. Drop it in a later deploy.
   alertSid: text('alert_sid'),
 }, (table) => [uniqueIndex('portal_users_ward').on(table.wardId, table.id)])
 
@@ -485,10 +489,9 @@ export const rateLimits = pgTable(
 )
 
 /**
- * Numbers that replied STOP. Kept by number, so deleting and adding a member again doesn't undo it.
- * STOP answers one ward's number, so it says nothing about another ward.
+ * Who replied STOP when we had one number. Copied to textStops, and not used. Drop it in a later deploy.
  */
-export const textOptOuts = pgTable(
+export const oldTextOptOuts = pgTable(
   'text_opt_outs',
   {
     wardId: wardId(),
@@ -496,6 +499,34 @@ export const textOptOuts = pgTable(
     at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [primaryKey({ columns: [table.wardId, table.mobile] })],
+)
+
+/** The numbers we text from, one for each group. Every ward shares them, unless it has one of its own. */
+export const textNumbers = pgTable(
+  'text_numbers',
+  {
+    id: serial('id').primaryKey(),
+    group: text('group').$type<NumberGroup>().notNull(),
+    // Empty for a number that every ward shares.
+    wardId: integer('ward_id').references(() => wards.id),
+    number: text('number').notNull().unique(),
+  },
+  (table) => [unique('text_numbers_one_each').on(table.group, table.wardId).nullsNotDistinct()],
+)
+
+/**
+ * Who replied STOP to one of our numbers, or START after it. It has no ward on purpose: wards share the numbers,
+ * and STOP is to the number. Kept after START too, so an old STOP that arrives late doesn't count.
+ */
+export const textStops = pgTable(
+  'text_stops',
+  {
+    group: text('group').$type<NumberGroup>().notNull(),
+    mobile: text('mobile').notNull(),
+    stopped: boolean('stopped').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.group, table.mobile] })],
 )
 
 /** One conversation with one phone number. */
@@ -525,8 +556,10 @@ export const textMessages = pgTable(
     // An event is a line about an appointment, like "Booked with Lee". It isn't a text.
     direction: text('direction').$type<'in' | 'out' | 'event'>().notNull(),
     body: text('body').notNull(),
-    // How many pictures and videos came with it. Twilio keeps the files, and server/twilio.ts gets them when a leader looks.
+    // How many pictures and videos came with it. Bird keeps the files for 30 days, and server/bird.ts gets them when a leader looks.
     pictures: integer('pictures').notNull().default(0),
+    // Bird's id and type for each one it kept.
+    media: jsonb('media').$type<{ id: string; type: string }[]>(),
     kind: text('kind').$type<'person' | 'list' | 'automatic'>().notNull(),
     // Which reminder this is.
     reminder: text('reminder').$type<'day' | 'hour'>(),
@@ -539,17 +572,28 @@ export const textMessages = pgTable(
     recipientId: integer('recipient_id')
       .unique()
       .references((): AnyPgColumn => outreachRecipients.id, { onDelete: 'set null' }),
+    // Which of our four numbers it went from or came to. Empty for texts from before there were four.
+    numberGroup: text('number_group').$type<NumberGroup>(),
+    // Bird's id.
+    providerId: text('provider_id').unique(),
+    // From Twilio. Not used. Drop both in a later deploy.
     twilioSid: text('twilio_sid').unique(),
     status: text('status').$type<TextStatus>().notNull(),
-    errorCode: integer('error_code'),
-    // Only for a text Twilio sends later.
+    oldErrorCode: integer('error_code'),
+    // Why it failed: a word from Bird. See whyNotSent().
+    error: text('error'),
+    // Only for a text that waits. server/texting.ts sends it then.
     sendAt: timestamp('send_at', { withTimezone: true }),
+    // When it was handed to Bird, and how many times Bird said to try later.
+    claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    tries: integer('tries').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     uniqueIndex('text_messages_ward').on(table.wardId, table.id),
     index('text_messages_thread_id_idx').on(table.threadId, table.id),
     index('text_messages_created_at_idx').on(table.createdAt),
+    index('text_messages_waiting').on(table.sendAt).where(sql`${table.status} = 'waiting'`),
     // One live reminder of each kind for a time, however many times we try to schedule it.
     uniqueIndex('text_messages_one_reminder')
       .on(table.appointmentId, table.reminder, table.sendAt)

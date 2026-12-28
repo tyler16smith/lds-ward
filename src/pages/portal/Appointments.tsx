@@ -164,11 +164,6 @@ function BookingItem({ booking: b, data, reload }: { booking: Booking; data: Dat
         )
       }
     >
-      {b.reminderStuck && (
-        <p className="mt-2 text-sm text-danger">
-          A reminder for the old time may still go out. We’ll keep trying to stop it.
-        </p>
-      )}
       {note && <p className="mt-2 text-sm whitespace-pre-line">{note}</p>}
     </ListItem>
   )

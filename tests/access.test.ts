@@ -63,8 +63,7 @@ describe('who can call what', () => {
       { key: 'GET /api/portal/google/callback', protectedBy: 'A sealed state, and Google' },
       { key: 'GET /api/calendar/google/callback', protectedBy: 'The signed-in leader and a sealed state' },
       { key: 'GET /api/calendar/feed/:token', protectedBy: 'The token, rate limited' },
-      { key: 'POST /api/twilio/inbound', protectedBy: 'Twilio’s signature' },
-      { key: 'POST /api/twilio/status', protectedBy: 'Twilio’s signature' },
+      { key: 'POST /api/bird/webhook', protectedBy: 'Bird’s signature' },
       { key: 'GET /api/cron/daily', protectedBy: 'CRON_SECRET' },
       { key: 'GET /api/cron/lists', protectedBy: 'CRON_SECRET' },
     ])

@@ -10,7 +10,7 @@ import {
   portalMoveInput,
 } from '../../shared/inputs.ts'
 import { can, presidencyOf } from '../../shared/permissions.ts'
-import { toMobile } from '../../shared/texting.ts'
+import { numberFor, toMobile, type Organization } from '../../shared/texting.ts'
 import { wardToday } from '../../shared/time.ts'
 import { after } from '../after.ts'
 import { busyTimes, disconnectedLeaders, knownBusy } from '../calendars.ts'
@@ -27,11 +27,10 @@ import {
   leaderDateChanges,
   leaderHours,
   leaders,
-  textOptOuts,
 } from '../schema.ts'
-import { appointmentChanged, memberWith, stuckReminders } from '../texting.ts'
+import { appointmentChanged, memberWith, stoppedNumbers } from '../texting.ts'
 import { linkToken } from '../tokens.ts'
-import { textingMode, whyNotInTest } from '../twilio.ts'
+import { textingMode, whyNotInTest } from '../sms.ts'
 import { inWard, type Ward } from '../ward.ts'
 
 const ok = { ok: true } as const
@@ -88,12 +87,13 @@ export function registerScheduleRoutes(app: Hono) {
   // Appointments
   leaderRoute(app, 'GET /api/portal/appointments', 'appointments', {}, async ({ user, ward }) => {
     const presidency = presidencyOf(user.role)
-    const [rows, types, leaderRows, stuck, optOuts, disconnected] = await Promise.all([
+    const [rows, types, leaderRows, stopped, disconnected] = await Promise.all([
       db
         .select({
           id: appointments.id,
           leaderId: appointments.leaderId,
           leaderName: appointments.leaderName,
+          organization: sql<Organization | null>`(SELECT l.organization FROM leaders l WHERE l.id = ${appointments.leaderId})`,
           typeName: appointmentTypes.name,
           startsAt: appointments.startsAt,
           endsAt: appointments.endsAt,
@@ -114,25 +114,22 @@ export function registerScheduleRoutes(app: Hono) {
         .from(leaders)
         .where(and(eq(leaders.takesAppointments, true), ownLeaders(ward, presidency)))
         .orderBy(asc(leaders.sortOrder), asc(leaders.id)),
-      stuckReminders(ward),
-      db.select({ mobile: textOptOuts.mobile }).from(textOptOuts).where(inWard(textOptOuts, ward)),
+      stoppedNumbers(ward),
       disconnectedLeaders(ward, presidency),
     ])
     const leaderIds = leaderRows.map((l) => l.id)
     const away = await knownBusy(leaderIds)
     // For the next look, so this page never waits on Google.
     after('Reading busy times', () => busyTimes(leaderIds))
-    const optedOut = new Set<string | null>(optOuts.map((o) => o.mobile))
     const mayRead = can(user.role, 'appointment_notes')
     return {
       // Secretaries learn that a note exists, never what it says.
-      bookings: rows.map((row) => ({
+      bookings: rows.map(({ organization, ...row }) => ({
         ...row,
         notes: mayRead ? row.notes : null,
         hasNotes: Boolean(row.notes),
         // Someone who replied STOP doesn't get texts, whatever they checked when they booked.
-        textsOk: row.textsOk && !optedOut.has(toMobile(row.phone)) && !whyNotInTest(ward, toMobile(row.phone)),
-        reminderStuck: stuck.has(row.id),
+        textsOk: row.textsOk && !stopped.has(`${numberFor(organization)} ${toMobile(row.phone)}`) && !whyNotInTest(ward, toMobile(row.phone)),
       })),
       texts: textingMode(ward) !== 'off',
       types,

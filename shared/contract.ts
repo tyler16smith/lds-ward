@@ -64,8 +64,6 @@ export type Booking = Pick<
 > & {
   typeName: string | null
   hasNotes: boolean
-  /** It was moved or cancelled, but Twilio hasn't agreed to cancel the old reminder. */
-  reminderStuck: boolean
 }
 
 /** One conversation in the inbox. */
@@ -81,7 +79,7 @@ export type TextThread = {
 
 export type TextMessage = Pick<
   Row<typeof tables.textMessages>,
-  'id' | 'direction' | 'body' | 'pictures' | 'kind' | 'status' | 'errorCode' | 'sendAt' | 'createdAt'
+  'id' | 'direction' | 'body' | 'pictures' | 'kind' | 'status' | 'error' | 'sendAt' | 'createdAt'
 > & { authorName: string | null }
 
 /** A picture or video someone texted. "other" is anything a browser can't show, like a contact card. */
@@ -131,7 +129,7 @@ export type Recipient = Result & {
   name: string
   /** Why they were left out, when `outcome` is "skipped". */
   skipReason: SkipReason | null
-  errorCode: number | null
+  error: string | null
   /** Nothing was really sent, because texting isn't on here. */
   simulated: boolean
   threadId: number | null
@@ -346,7 +344,7 @@ export type Api = Contract<{
   'POST /api/portal/outreach/:id/continue': {
     res: {
       waiting: number
-      /** Twilio isn't taking texts, so we stopped before going through the whole list. */
+      /** Bird isn't taking texts, so we stopped before going through the whole list. */
       trouble: boolean
     }
   }

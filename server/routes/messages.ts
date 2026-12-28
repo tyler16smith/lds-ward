@@ -1,18 +1,19 @@
-import { and, desc, eq, isNotNull, isNull, lte, max, ne, notInArray, or, sql } from 'drizzle-orm'
+import { desc, eq, isNotNull, isNull, lte, max, ne, notInArray, or, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { alertsInput, linkInput, readInput, replyInput } from '../../shared/inputs.ts'
 import { presidencyOf } from '../../shared/permissions.ts'
 import { sameName } from '../../shared/outreach.ts'
-import { NO_TEXT_REASONS, whyNoReply } from '../../shared/texting.ts'
+import { NO_TEXT_REASONS, numberFor, whyNoReply, type NumberGroup } from '../../shared/texting.ts'
 import { callingsByMember } from '../callings.ts'
 import { db } from '../db.ts'
 import { conflict, notFound, only, unavailable } from '../http.ts'
 import type { Presidency } from '../presidency.ts'
 import { leaderRoute } from '../route.ts'
 import { myAlerts, saveAlerts, settleAlerts, turnOffAlerts } from '../alerts.ts'
-import { heGroupMembers, members, portalUsers, textMessages, textOptOuts, textReads, textThreads } from '../schema.ts'
-import { sendText } from '../texting.ts'
-import { listMedia, readMedia, textingMode, whyNotInTest } from '../twilio.ts'
+import { heGroupMembers, members, portalUsers, textMessages, textReads, textThreads } from '../schema.ts'
+import { kindOf, readMedia } from '../bird.ts'
+import { textingMode, whyNotInTest } from '../sms.ts'
+import { isOptedOut, sendText } from '../texting.ts'
 import { inWard, type Ward } from '../ward.ts'
 
 const ok = { ok: true } as const
@@ -24,14 +25,14 @@ const at = sql<Date>`COALESCE(${textMessages.sendAt}, ${textMessages.createdAt})
 const MOST_MESSAGES = 500
 
 // A cancelled reminder never reached them, so it isn't part of the conversation.
-const wasKept = notInArray(textMessages.status, ['cancelling', 'cancelled'])
+const wasKept = notInArray(textMessages.status, ['cancelled'])
 
 /** The texts a presidency can see: its own, and the replies to them. The rest of a conversation stays with the bishopric. */
 const ownTexts = (presidency: Presidency) => (presidency ? eq(textMessages.organization, presidency) : undefined)
 
 async function threadById(ward: Ward, id: number, presidency: Presidency) {
   const isOwn = sql`(${presidency}::text IS NULL OR m.organization = ${presidency}::text)`
-  return only(
+  const thread = only(
     await db
       .select({
         id: textThreads.id,
@@ -40,14 +41,17 @@ async function threadById(ward: Ward, id: number, presidency: Presidency) {
         name: members.name,
         // They agreed at the number on their record, which may not be this one any more.
         agreed: sql<boolean>`COALESCE(${members.textConsentAt} IS NOT NULL AND ${members.mobile} = ${textThreads.mobile}, false)`,
-        optedOut: sql<boolean>`${textOptOuts.mobile} IS NOT NULL`,
         textedUs: sql<boolean>`EXISTS (
           SELECT 1 FROM text_messages m WHERE m.thread_id = ${textThreads.id} AND m.direction = 'in' AND ${isOwn}
+        )`,
+        // The bishopric has two numbers, and answers from the one they texted.
+        texted: sql<NumberGroup | null>`(
+          SELECT m.number_group FROM text_messages m
+          WHERE m.thread_id = ${textThreads.id} AND m.direction = 'in' AND m.organization IS NULL ORDER BY m.id DESC LIMIT 1
         )`,
       })
       .from(textThreads)
       .leftJoin(members, eq(members.id, textThreads.memberId))
-      .leftJoin(textOptOuts, and(eq(textOptOuts.wardId, textThreads.wardId), eq(textOptOuts.mobile, textThreads.mobile)))
       .where(
         inWard(
           textThreads,
@@ -62,18 +66,20 @@ async function threadById(ward: Ward, id: number, presidency: Presidency) {
       ),
     'That conversation no longer exists.',
   )
+  const { texted, ...rest } = thread
+  const group = (presidency ? null : texted) ?? numberFor(presidency)
+  return { ...rest, group, optedOut: await isOptedOut(group, thread.mobile) }
 }
 
-/** Twilio's id for a text someone can see, or null if nothing came with it. */
+/** Bird's id for a text someone can see, and the files that came with it. */
 async function textWithMedia(ward: Ward, id: number, presidency: Presidency) {
-  const text = only(
+  return only(
     await db
-      .select({ sid: textMessages.twilioSid, pictures: textMessages.pictures })
+      .select({ providerId: textMessages.providerId, media: textMessages.media })
       .from(textMessages)
       .where(inWard(textMessages, ward, eq(textMessages.id, id), wasKept, ownTexts(presidency))),
     'That text no longer exists.',
   )
-  return text.pictures > 0 ? text.sid : null
 }
 
 /** A few details about who a number is linked to. */
@@ -196,7 +202,7 @@ export function registerMessageRoutes(app: Hono) {
 
   leaderRoute(app, 'GET /api/portal/messages/:id', 'messages', {}, async ({ id, user, ward }) => {
     const presidency = presidencyOf(user.role)
-    const { agreed, optedOut, textedUs, ...thread } = await threadById(ward, id, presidency)
+    const { agreed, optedOut, textedUs, group: _group, ...thread } = await threadById(ward, id, presidency)
     // A presidency gets a name and number. Emails, callings and apartments are for those who manage members.
     const member = presidency ? null : await memberDetails(ward, thread.memberId)
     const messages = await db
@@ -207,7 +213,7 @@ export function registerMessageRoutes(app: Hono) {
         pictures: textMessages.pictures,
         kind: textMessages.kind,
         status: textMessages.status,
-        errorCode: textMessages.errorCode,
+        error: textMessages.error,
         sendAt: textMessages.sendAt,
         createdAt: textMessages.createdAt,
         authorName: portalUsers.name,
@@ -226,7 +232,7 @@ export function registerMessageRoutes(app: Hono) {
     const thread = await threadById(ward, id, presidency)
     const blocked = whyNoReply(thread) ?? whyNotInTest(ward, thread.mobile)
     if (blocked) throw conflict(`You can’t text them: ${NO_TEXT_REASONS[blocked]}.`)
-    // If Twilio refuses it, the conversation shows it wasn't sent and why.
+    // If Bird refuses it, the conversation shows it wasn't sent and why.
     const status = await sendText({
       ward,
       mobile: thread.mobile,
@@ -235,6 +241,7 @@ export function registerMessageRoutes(app: Hono) {
       talking: true,
       authorId: user.id,
       organization: presidency,
+      group: thread.group,
     })
     if (status === null) throw conflict(`You can’t text them: ${NO_TEXT_REASONS.opted_out}.`)
     return ok
@@ -248,19 +255,16 @@ export function registerMessageRoutes(app: Hono) {
   })
 
   leaderRoute(app, 'GET /api/portal/texts/:id/media', 'messages', {}, async ({ id, user, ward }) => {
-    const sid = await textWithMedia(ward, id, presidencyOf(user.role))
-    if (!sid) return []
-    const media = await listMedia(sid)
-    if (!media) throw unavailable('We couldn’t get this from Twilio.')
-    return media
+    const { media } = await textWithMedia(ward, id, presidencyOf(user.role))
+    return (media ?? []).map((file) => ({ file: file.id, kind: kindOf(file.type) }))
   })
 
   leaderRoute(app, 'GET /api/portal/texts/:id/media/file', 'messages', {}, async ({ c, id, user, ward }) => {
-    const sid = await textWithMedia(ward, id, presidencyOf(user.role))
-    const file = c.req.query('file') ?? ''
-    // Twilio's ids for files all look like this, so nothing else can be asked for.
-    if (!sid || !/^ME[0-9a-f]{32}$/.test(file)) throw notFound('Not found')
-    const found = await readMedia(sid, file, c.req.header('Range'))
+    const { providerId, media } = await textWithMedia(ward, id, presidencyOf(user.role))
+    // Only a file that came with this text.
+    const file = media?.find((m) => m.id === c.req.query('file'))
+    if (!providerId || !file) throw notFound('Not found')
+    const found = await readMedia(providerId, file.id, c.req.header('Range'))
     if (!found) throw notFound('Not found')
     return found
   })

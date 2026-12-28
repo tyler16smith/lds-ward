@@ -1,8 +1,6 @@
 import { eq, sql } from 'drizzle-orm'
-import webhooks from 'twilio/lib/webhooks/webhooks.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { settled } from '../server/after.ts'
-import { app } from '../server/app.ts'
 import { db, rowsOf } from '../server/db.ts'
 import { addWard, renameWard } from '../server/new-ward.ts'
 import { rawRoutes, routes } from '../server/route.ts'
@@ -13,12 +11,14 @@ import type { SurveyPayload } from '../shared/inputs.ts'
 import { textConsent } from '../shared/texting.ts'
 import { addDays, wardInstant, wardToday, weekday } from '../shared/time.ts'
 import { FIRST_WARD, isSitePath, isWardSlug, suggestSlug } from '../shared/wards.ts'
+import { bird, startBird, textIn } from './bird.ts'
 import { addAccount, call, form, json, png, resetDatabase, signIn } from './helpers.ts'
 
 const SECOND_WARD = 'provo-ysa-999'
 const DAY = addDays(wardToday(), 7)
 const at = (clock: string) => wardInstant(DAY, clock)
 const SAM = '+18015550100'
+const PICTURE = 'smf_a'
 const token = (ward: number) => `${'t'.repeat(15)}${ward}`
 
 /**
@@ -73,7 +73,7 @@ async function setUp() {
     })
     await db.insert(t.outreach).values({ wardId, requestKey: name, body: name, typeId: id, audience: name, repeatId: id })
     await db.insert(t.outreachRecipients).values({ wardId, outreachId: id, memberId: id, token: token(wardId), status: 'done' })
-    await db.insert(t.textMessages).values({ wardId, threadId: id, direction: 'in', body: name, kind: 'person', status: 'received', twilioSid: `IN${wardId}`, pictures: 1 })
+    await db.insert(t.textMessages).values({ wardId, threadId: id, direction: 'in', body: name, kind: 'person', status: 'received', providerId: `sms_ward${wardId}`, numberGroup: 'ward', pictures: 1, media: [{ id: PICTURE, type: 'image/png' }] })
   }
   // A member's calling in each ward. These come last, so the ids above stay the same.
   for (const wardId of [1, 2]) await db.insert(t.leaders).values({ wardId, name: `Ward${wardId}`, memberId: wardId, calling: `Ward${wardId} Teacher` })
@@ -235,16 +235,10 @@ const others: Partial<Record<ApiKey, (id: number) => unknown>> = {
   }),
 }
 
-const PICTURE = `ME${'a'.repeat(32)}`
-/** Stands in for Twilio, which has a picture for every text. */
-function withPictures() {
-  const env = { APP_URL: 'https://ward.example', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 'secret', TWILIO_MESSAGING_SERVICE_SID: 'MG1' }
-  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
-  vi.stubGlobal('fetch', async (url: string) =>
-    url.endsWith('/Media.json')
-      ? Response.json({ media_list: [{ sid: PICTURE, content_type: 'image/png' }] })
-      : new Response('picture', { headers: { 'Content-Type': 'image/png' } }),
-  )
+/** Texting is on, and Bird has the picture. */
+async function withPictures() {
+  await startBird()
+  bird.files = { [PICTURE]: ['image/png', 'picture'] }
 }
 
 const wardRoutes = routes.filter((route) => !isSitePath(route.key.split(' ')[1]))
@@ -267,7 +261,7 @@ it('knows every route', () => {
 describe('a ward', () => {
   it.each(Object.keys(withIds) as ApiKey[])('keeps its rows from the other ward: %s', async (key) => {
     const { cookies } = await setUp()
-    if (key.includes('/texts/')) withPictures()
+    if (key.includes('/texts/')) await withPictures()
     const [one, two] = [await everythingIn(1), await everythingIn(2)]
     const cookie = key.includes('/portal/') ? cookies[0] : undefined
 
@@ -439,7 +433,7 @@ describe('ids sent from the browser', () => {
 })
 
 describe('the same phone number in two wards', () => {
-  it('is a different member, conversation and STOP in each', async () => {
+  it('is a different member and conversation in each, but one STOP, because they share our numbers', async () => {
     const { cookies } = await setUp()
     const book = (ward: string) =>
       call('POST', '/api/appointments/book', { ward, body: { ...booking, phone: '801-555-0100', typeId: ward === FIRST_WARD ? 1 : 2 } })
@@ -448,10 +442,10 @@ describe('the same phone number in two wards', () => {
     const booked = await db.select().from(t.appointments)
     expect(booked.filter((row) => row.name === 'Jo').map((row) => [row.wardId, row.memberId])).toEqual([[1, 1], [2, 2]])
 
-    await db.insert(t.textOptOuts).values({ wardId: 1, mobile: SAM })
+    await db.insert(t.textStops).values({ group: 'executive_secretary', mobile: SAM, stopped: true, at: new Date() })
     const optedOut = async (ward: string, cookie: string) => (await json('GET /api/portal/members', { ward, cookie }))[0].optedOut
     expect(await optedOut(FIRST_WARD, cookies[0])).toBe(true)
-    expect(await optedOut(SECOND_WARD, cookies[1])).toBe(false)
+    expect(await optedOut(SECOND_WARD, cookies[1])).toBe(true)
   })
 })
 
@@ -486,26 +480,16 @@ describe('texting', () => {
     expect(surveys.at(-1)).toMatchObject({ wardId: 2, payload: { textConsent: false } })
   })
 
-  it('puts a reply, or STOP, only in the ward with the number', async () => {
+  it('puts a reply only in the ward that texts', async () => {
     await setUp()
     const two = await everythingIn(2)
-    const env = { APP_URL: 'https://ward.example', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 'secret', TWILIO_MESSAGING_SERVICE_SID: 'MG1' }
-    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
-    const textIn = (fields: Record<string, string>) => {
-      const body = { AccountSid: 'AC1', From: SAM, To: '+18015559999', NumMedia: '0', ...fields }
-      const signature = webhooks.getExpectedTwilioSignature('secret', 'https://ward.example/api/twilio/inbound', body)
-      return app.request('/api/twilio/inbound', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Twilio-Signature': signature },
-        body: new URLSearchParams(body),
-      })
-    }
-    expect((await textIn({ MessageSid: 'IN-a', Body: 'Hello' })).status).toBe(200)
-    expect((await textIn({ MessageSid: 'IN-b', Body: 'STOP', OptOutType: 'STOP' })).status).toBe(200)
+    await startBird()
+    await textIn(SAM, 'Hello')
+    await textIn(SAM, 'STOP')
     await settled()
     const heard = await db.select().from(t.textMessages).where(eq(t.textMessages.body, 'Hello'))
     expect(heard.map((row) => row.wardId)).toEqual([1])
-    expect(await db.select().from(t.textOptOuts).where(eq(t.textOptOuts.mobile, SAM))).toMatchObject([{ wardId: 1 }])
+    expect(await db.select().from(t.textStops)).toMatchObject([{ mobile: SAM, stopped: true }])
     expect(await everythingIn(2)).toBe(two)
   })
 

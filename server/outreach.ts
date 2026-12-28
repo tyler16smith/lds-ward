@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm'
 import { INVITE_DAYS, fillIn, hasBooked, sameName, type Outcome, type Person } from '../shared/outreach.ts'
-import { isBadNumber, toMobile, whyNoText, type TextStatus } from '../shared/texting.ts'
+import { isBadNumber, numberForList, numbersOf, toMobile, whyNoText, type NumberGroup, type TextStatus } from '../shared/texting.ts'
 import type { Recipient } from '../shared/contract.ts'
 import { db, rowsOf } from './db.ts'
 import { ownAppointments, type Presidency } from './presidency.ts'
@@ -13,22 +13,21 @@ import {
   outreach,
   outreachRecipients,
   textMessages,
-  textOptOuts,
 } from './schema.ts'
-import { sendText, textedNumbers } from './texting.ts'
+import { sendText, stoppedAll, textedNumbers } from './texting.ts'
 import { inviteToken } from './tokens.ts'
-import { whyNotInTest } from './twilio.ts'
+import { whyNotInTest } from './sms.ts'
 import { inWard, wardUrl, type Ward } from './ward.ts'
 
 type WardId = Pick<Ward, 'id'>
 
-/** STOP answers one ward's number, so look for it in the member's own ward. */
-const theirOptOut = and(eq(textOptOuts.wardId, members.wardId), eq(textOptOuts.mobile, members.mobile))
-
 export const inviteLink = (ward: Pick<Ward, 'slug'>, token: string) => wardUrl(ward, `/b/${token}`)
 
-/** Everyone in a ward's directory, with whether they can be texted. */
-export const membersToText = (ward: WardId) =>
+/**
+ * Everyone in a ward's directory, with whether one of these numbers can text them. The bishopric has two,
+ * and someone who stopped only one can still be chosen. The number is checked again as each text goes.
+ */
+export const membersToText = (ward: WardId, groups: NumberGroup[]) =>
   db
     .select({
       id: members.id,
@@ -38,10 +37,9 @@ export const membersToText = (ward: WardId) =>
       phone: members.phone,
       mobile: members.mobile,
       textConsentAt: members.textConsentAt,
-      optedOut: sql<boolean>`${textOptOuts.mobile} IS NOT NULL`,
+      optedOut: stoppedAll(groups, members.mobile),
     })
     .from(members)
-    .leftJoin(textOptOuts, theirOptOut)
     .where(inWard(members, ward))
     .orderBy(asc(members.name), asc(members.id))
 
@@ -80,10 +78,10 @@ export async function bookingsByMember(
 }
 
 /** Everyone a leader can choose from, and the groups they're in. A presidency gets only its own members. */
-export async function directoryOf(ward: Ward, presidency: Presidency) {
+export async function directoryOf(ward: Ward, presidency: Presidency, numbers = numbersOf(presidency)) {
   const [everyone, texted, groups, inGroups] = await Promise.all([
-    membersToText(ward),
-    textedNumbers(ward),
+    membersToText(ward, numbers),
+    textedNumbers(ward, numbers),
     db.select().from(heGroups).where(inWard(heGroups, ward)).orderBy(asc(heGroups.name)),
     db.select().from(heGroupMembers).where(inWard(heGroupMembers, ward)).orderBy(asc(heGroupMembers.name)),
   ])
@@ -159,7 +157,7 @@ export async function invited(ward: WardId, token: string) {
 // Sending
 
 const BATCH = 20
-/** How many go to Twilio at once. */
+/** How many go to Bird at once. */
 const TOGETHER = 5
 
 /** Longer than a batch can run, so nobody takes over people that a slow one is still working on. */
@@ -198,10 +196,11 @@ async function claim(ward: WardId, listId: number) {
 const setRecipients = (ids: number[], values: Partial<typeof outreachRecipients.$inferInsert>) =>
   db.update(outreachRecipients).set(values).where(inArray(outreachRecipients.id, ids))
 
-type List = Pick<typeof outreach.$inferSelect, 'id' | 'body' | 'createdBy' | 'organization'>
+type List = Pick<typeof outreach.$inferSelect, 'id' | 'body' | 'typeId' | 'createdBy' | 'organization'>
 
 /** Texts one person, after checking again that we may. */
 async function textRecipient(ward: Ward, list: List, id: number) {
+  const group = numberForList(list.organization, list.typeId)
   const [person] = await db
     .select({
       token: outreachRecipients.token,
@@ -209,11 +208,10 @@ async function textRecipient(ward: Ward, list: List, id: number) {
       phone: members.phone,
       mobile: members.mobile,
       textConsentAt: members.textConsentAt,
-      optedOut: sql<boolean>`${textOptOuts.mobile} IS NOT NULL`,
+      optedOut: stoppedAll([group], members.mobile),
     })
     .from(outreachRecipients)
     .innerJoin(members, eq(members.id, outreachRecipients.memberId))
-    .leftJoin(textOptOuts, theirOptOut)
     .where(inWard(outreachRecipients, ward, eq(outreachRecipients.id, id)))
   // Deleted a moment ago.
   if (!person) return
@@ -230,6 +228,7 @@ async function textRecipient(ward: Ward, list: List, id: number) {
     authorId: list.createdBy,
     recipientId: id,
     organization: list.organization,
+    group,
   })
   if (status !== null) return void (await setRecipients([id], { status: 'done' }))
   // Either their text was already saved, or they replied STOP in the last moment.
@@ -237,19 +236,19 @@ async function textRecipient(ward: Ward, list: List, id: number) {
   await setRecipients([id], saved ? { status: 'done' } : { status: 'skipped', skipReason: 'opted_out' })
 }
 
-/** Whether Twilio took none of these, for a reason that isn't about the people. */
+/** Whether Bird took none of these, for a reason that isn't about the people. */
 async function isTrouble(ids: number[]) {
   const rows = await db
-    .select({ status: textMessages.status, errorCode: textMessages.errorCode })
+    .select({ status: textMessages.status, error: textMessages.error })
     .from(textMessages)
     .where(inArray(textMessages.recipientId, ids))
   return (
     rows.length > 0 &&
-    rows.every((r) => r.status === 'unknown' || (r.status === 'failed' && !isBadNumber(r.errorCode)))
+    rows.every((r) => r.status === 'unknown' || r.status === 'waiting' || (r.status === 'failed' && !isBadNumber(r.error)))
   )
 }
 
-/** Texts the next people on a list. Stops early if Twilio isn't working, so one outage doesn't spoil the whole list. */
+/** Texts the next people on a list. Stops early if Bird isn't working, so one outage doesn't spoil the whole list. */
 export async function sendBatch(ward: Ward, list: List) {
   const ids = await claim(ward, list.id)
   let trouble = false
@@ -275,7 +274,7 @@ export async function sendBatch(ward: Ward, list: List) {
 
 function outcomeOf(
   { status, waiting }: { status: typeof outreachRecipients.$inferSelect.status; waiting: boolean },
-  text: { status: TextStatus; sid: string | null; createdAt: Date } | null,
+  text: { status: TextStatus; providerId: string | null; createdAt: Date } | null,
 ): Outcome {
   if (status === 'skipped') return 'skipped'
   if (waiting) return 'waiting'
@@ -285,10 +284,12 @@ function outcomeOf(
     case 'unknown':
     case 'delivered':
       return text.status
+    case 'waiting':
+      return 'sending'
     case 'queued':
-      // Saved, and then the server stopped before Twilio answered. It may have gone out.
-      if (!text.sid && text.createdAt.getTime() < Date.now() - 15 * 60 * 1000) return 'unknown'
-      return text.sid ? 'sent' : 'sending'
+      // Saved, and then the server stopped before Bird answered. It may have gone out.
+      if (!text.providerId && text.createdAt.getTime() < Date.now() - 15 * 60 * 1000) return 'unknown'
+      return text.providerId ? 'sent' : 'sending'
     default:
       return 'sent'
   }
@@ -313,14 +314,14 @@ export async function recipientsOf(
         id: textMessages.id,
         threadId: textMessages.threadId,
         status: textMessages.status,
-        errorCode: textMessages.errorCode,
-        sid: textMessages.twilioSid,
+        error: textMessages.error,
+        providerId: textMessages.providerId,
         createdAt: textMessages.createdAt,
       },
       replied: sql<boolean>`EXISTS (
         SELECT 1 FROM text_messages r
         WHERE r.thread_id = ${textMessages.threadId} AND r.direction = 'in' AND r.id > ${textMessages.id}
-          AND (${presidency}::text IS NULL OR r.organization = ${presidency}::text)
+          AND r.number_group = ${textMessages.numberGroup}
       )`,
     })
     .from(outreachRecipients)
@@ -328,13 +329,13 @@ export async function recipientsOf(
     .leftJoin(textMessages, eq(textMessages.recipientId, outreachRecipients.id))
     .where(inWard(outreachRecipients, ward, eq(outreachRecipients.outreachId, list.id)))
     .orderBy(asc(members.name), asc(members.id))
-  const booked = list.typeId === null ? null : await bookingsByMember(ward, await membersToText(ward), presidency)
+  const booked = list.typeId === null ? null : await bookingsByMember(ward, await membersToText(ward, numbersOf(presidency)), presidency)
   return rows.map(({ mobile: _mobile, status, waiting, text, memberId, skipReason, ...row }) => ({
     ...row,
     memberId,
     skipReason,
     outcome: outcomeOf({ status, waiting }, text),
-    errorCode: text?.errorCode ?? null,
+    error: text?.error ?? null,
     simulated: text?.status === 'simulated',
     threadId: text?.threadId ?? null,
     booked: list.typeId !== null && hasBooked({ booked: booked?.get(memberId) ?? [] }, list.typeId, list.createdAt),

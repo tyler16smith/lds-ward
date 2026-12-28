@@ -15,48 +15,25 @@ import {
   outreach,
   outreachRecipients,
   textMessages,
-  textOptOuts,
+  textStops,
   textThreads,
 } from '../server/schema.ts'
 import { canSendList, fillIn, firstName, hasBookingLink, measure, plainPunctuation, templateFor, unknownBlanks } from '../shared/outreach.ts'
 import { addDays, wardInstant, wardToday, weekday } from '../shared/time.ts'
 import { FIRST_WARD } from '../shared/wards.ts'
+import { sendWaiting } from '../server/queue.ts'
+import { bird, NUMBERS, offline, refuse, SITE, startBird } from './bird.ts'
 import { call, json, leader, resetDatabase } from './helpers.ts'
 
-const SITE = 'https://ward.example'
 const DAY = addDays(wardToday(), 7)
 const at = (clock: string) => wardInstant(DAY, clock)
 
-const sent: Record<string, string>[] = []
-/** Answers Twilio gives to the next texts, instead of accepting them. */
-let next: (() => Response | Promise<Response>)[] = []
-const answer = (body: object, status = 200) => new Response(JSON.stringify(body), { status })
-async function fakeFetch(_url: string, init: RequestInit) {
-  const special = next.shift()
-  if (special) return special()
-  const form = Object.fromEntries(new URLSearchParams(String(init.body ?? '')))
-  sent.push(form)
-  return answer({ sid: `SM${sent.length}`, status: form.SendAt ? 'scheduled' : 'accepted' }, 201)
-}
-
 beforeEach(async () => {
   await resetDatabase()
-  sent.length = 0
-  next = []
   // Noon, so these pass at any hour.
   vi.useFakeTimers({ toFake: ['Date'], now: wardInstant(wardToday(), '12:00') })
-  vi.stubGlobal('fetch', vi.fn(fakeFetch))
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  for (const [name, value] of Object.entries({
-    VERCEL_ENV: 'production',
-    APP_URL: SITE,
-    TWILIO_ACCOUNT_SID: 'AC1',
-    TWILIO_AUTH_TOKEN: 'token',
-    TWILIO_MESSAGING_SERVICE_SID: 'MG1',
-    CRON_SECRET: 'a-long-enough-secret',
-  })) {
-    vi.stubEnv(name, value)
-  }
+  await startBird()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -119,18 +96,20 @@ describe('sending a list', () => {
     const people = await addPeople(3)
     const { saved, batch } = await setUp()
     const id = await saved(people.map((p) => p.id))
-    expect(sent).toEqual([])
+    expect(bird.sent).toEqual([])
     expect(await batch(id)).toEqual({ status: 200, waiting: 0, trouble: false })
-    expect(sent.map((s) => s.To).sort()).toEqual(people.map((p) => p.mobile))
+    expect(bird.sent.map((s) => s.to).sort()).toEqual(people.map((p) => p.mobile))
     const tokens = (await recipients()).map((r) => r.token)
     expect(new Set(tokens).size).toBe(3)
-    expect(sent.find((s) => s.To === people[0].mobile)!.Body).toBe(
-      `Bishopric: Hi Person1, book here: ${SITE}/${FIRST_WARD}/b/${tokens[0]}\n\nPlease save this number as Test Ward, and don't text private details. Reply STOP to opt out.`,
+    expect(bird.sent.find((s) => s.to === people[0].mobile)!.text).toBe(
+      `Executive Secretary: Hi Person1, book here: ${SITE}/${FIRST_WARD}/b/${tokens[0]}\n\nPlease save this number as Test Ward Executive Secretary, and don't text private details. Reply STOP to opt out.`,
     )
-    // Their second text says who it's from, and doesn't need the rest of the introduction.
-    const again = await saved([people[0].id], { body: 'Hello again', typeId: null })
-    await batch(again)
-    expect(sent.at(-1)!.Body).toBe('Bishopric: Hello again')
+    // Their second text from a number says who it's from, and doesn't need the rest of the introduction.
+    await batch(await saved([people[0].id], { body: 'Again: {booking link}' }))
+    expect(bird.sent.at(-1)!.text).toMatch(/^Executive Secretary: Again: \S+$/)
+    // News for the ward goes from the Ward number, which is new to them.
+    await batch(await saved([people[0].id], { body: 'Hello', typeId: null }))
+    expect(bird.sent.at(-1)).toMatchObject({ from: NUMBERS.ward, text: expect.stringMatching(/^Ward: Hello\n\nPlease save this number as Test Ward, /) })
   })
 
   it('goes out 20 at a time, and two open tabs text nobody twice', async () => {
@@ -138,10 +117,10 @@ describe('sending a list', () => {
     const { saved, batch } = await setUp()
     const id = await saved(people.map((p) => p.id))
     expect((await batch(id)).waiting).toBe(30)
-    expect(sent).toHaveLength(20)
+    expect(bird.sent).toHaveLength(20)
     await Promise.all([batch(id), batch(id), batch(id)])
     await batch(id)
-    expect(sent.map((s) => s.To).sort()).toEqual(people.map((p) => p.mobile).sort())
+    expect(bird.sent.map((s) => s.to).sort()).toEqual(people.map((p) => p.mobile).sort())
   })
 
   it('makes one list however many times Send is pressed', async () => {
@@ -158,11 +137,11 @@ describe('sending a list', () => {
     const people = await addPeople(4)
     const { saved, batch, results } = await setUp()
     const id = await saved(people.map((p) => p.id))
-    await db.insert(textOptOuts).values({ wardId: 1, mobile: people[0].mobile! })
+    await db.insert(textStops).values({ group: 'executive_secretary', mobile: people[0].mobile!, stopped: true, at: new Date() })
     await db.update(members).set({ textConsentAt: null }).where(eq(members.id, people[1].id))
     await db.delete(members).where(eq(members.id, people[2].id))
     expect((await batch(id)).waiting).toBe(0)
-    expect(sent.map((s) => s.To)).toEqual([people[3].mobile])
+    expect(bird.sent.map((s) => s.to)).toEqual([people[3].mobile])
     expect((await results(id)).recipients.map((r) => [r.outcome, r.skipReason])).toEqual([
       ['skipped', 'opted_out'],
       ['skipped', 'no_consent'],
@@ -170,24 +149,40 @@ describe('sending a list', () => {
     ])
   })
 
-  it('stops when Twilio is down, and never retries a text that may have gone', async () => {
+  it('stops when Bird is down, and never retries a text that may have gone', async () => {
     const people = await addPeople(12)
     const { saved, batch, results } = await setUp()
     const id = await saved(people.map((p) => p.id))
-    next = Array(5).fill(() => Promise.reject(new Error('offline')))
+    bird.next = Array(10).fill(offline)
     expect(await batch(id)).toMatchObject({ waiting: 7, trouble: true })
     expect((await results(id)).recipients.filter((r) => r.outcome === 'unknown')).toHaveLength(5)
     expect(await batch(id)).toMatchObject({ waiting: 0, trouble: false })
-    expect(sent).toHaveLength(7)
+    expect(bird.sent).toHaveLength(7)
     expect(await batch(id)).toMatchObject({ waiting: 0 })
-    expect(sent).toHaveLength(7)
+    expect(bird.sent).toHaveLength(7)
+  })
+
+  it('leaves texts Bird was too busy for to the job, once each', async () => {
+    const people = await addPeople(3)
+    const { saved, batch, results } = await setUp()
+    const id = await saved(people.map((p) => p.id))
+    bird.next = [refuse(429, 'E01003', { 'Retry-After': '30' })]
+    expect(await batch(id)).toMatchObject({ waiting: 0 })
+    expect(bird.sent).toHaveLength(2)
+    expect((await results(id)).recipients.map((r) => r.outcome).sort()).toEqual(['sending', 'sent', 'sent'])
+    vi.setSystemTime(wardInstant(wardToday(), '20:30'))
+    await sendWaiting()
+    expect(bird.sent).toHaveLength(2)
+    vi.setSystemTime(wardInstant(addDays(wardToday(), 1), '09:10'))
+    await Promise.all([sendWaiting(), sendWaiting()])
+    expect(bird.sent.map((s) => s.to).sort()).toEqual(people.map((p) => p.mobile))
   })
 
   it('keeps going when the problem is one person’s number', async () => {
     const people = await addPeople(6)
     const { saved, batch, results } = await setUp()
     const id = await saved(people.map((p) => p.id))
-    next = Array(5).fill(() => answer({ code: 21614 }, 400))
+    bird.next = Array(5).fill(refuse(422, 'E12087'))
     expect(await batch(id)).toMatchObject({ waiting: 0, trouble: false })
     expect((await results(id)).recipients.map((r) => r.outcome).sort()).toEqual([...Array(5).fill('failed'), 'sent'])
   })
@@ -207,11 +202,11 @@ describe('sending a list', () => {
     // Another batch may still be working on them.
     await take(new Date())
     await batch(id)
-    expect(sent).toEqual([])
+    expect(bird.sent).toEqual([])
     // Postgres keeps its own clock, so well before any hour this test pretends it is.
     await take(new Date(Date.now() - 2 * 24 * 60 * 60 * 1000))
     await batch(id)
-    expect(sent.map((s) => s.To).sort()).toEqual([people[1].mobile, people[2].mobile])
+    expect(bird.sent.map((s) => s.to).sort()).toEqual([people[1].mobile, people[2].mobile])
     expect(second.status).toBe('queued')
     expect((await results(id)).recipients.map((r) => r.outcome)).toEqual(['unknown', 'sent', 'sent'])
   })
@@ -223,7 +218,7 @@ describe('sending a list', () => {
     await batch(id)
     await db.update(outreachRecipients).set({ status: 'queued' })
     await batch(id)
-    expect(sent).toHaveLength(1)
+    expect(bird.sent).toHaveLength(1)
     expect((await recipients())[0].status).toBe('done')
   })
 
@@ -234,10 +229,10 @@ describe('sending a list', () => {
     vi.setSystemTime(wardInstant(wardToday(), '20:00'))
     expect((await batch(id)).status).toBe(409)
     expect((await save([person.id])).status).toBe(409)
-    expect(sent).toEqual([])
+    expect(bird.sent).toEqual([])
     const res = await call('POST', '/api/portal/outreach/test', { cookie, body: { body: 'Hi {first name}', memberId: person.id } })
     expect(res.status).toBe(200)
-    expect(sent[0].Body).toContain('Hi Person1')
+    expect(bird.sent[0].text).toContain('Hi Person1')
   })
 
   it('leaves out the rest when someone stops it', async () => {
@@ -247,7 +242,7 @@ describe('sending a list', () => {
     await batch(id)
     expect((await call('POST', `/api/portal/outreach/${id}/stop`, { cookie })).status).toBe(200)
     expect((await batch(id)).waiting).toBe(0)
-    expect(sent).toHaveLength(20)
+    expect(bird.sent).toHaveLength(20)
     expect((await results(id)).recipients.filter((r) => r.skipReason === 'stopped')).toHaveLength(5)
   })
 
@@ -261,16 +256,17 @@ describe('sending a list', () => {
     expect(await db.select().from(outreach)).toEqual([])
     const test = await call('POST', '/api/portal/outreach/test', { cookie, body: { body: 'Hi', memberId: person.id } })
     expect(test.status).toBe(409)
-    expect(sent).toEqual([])
+    expect(bird.sent).toEqual([])
   })
 
   it('texts only test numbers while the real site is testing, and says why the rest were skipped', async () => {
     const people = await addPeople(2)
     const { cookie, saved, batch, results } = await setUp()
+    vi.stubEnv('LIVE_SMS_ENABLED', 'test')
     vi.stubEnv('TEXTING_TEST_NUMBERS', numberOf(0))
     const id = await saved(people.map((p) => p.id))
     await batch(id)
-    expect(sent.map((s) => s.To)).toEqual([people[0].mobile])
+    expect(bird.sent.map((s) => s.to)).toEqual([people[0].mobile])
     expect((await results(id)).recipients.map((r) => r.skipReason)).toEqual([null, 'testing'])
     const test = await call('POST', '/api/portal/outreach/test', { cookie, body: { body: 'Hi', memberId: people[1].id } })
     expect(test.status).toBe(409)
@@ -279,7 +275,7 @@ describe('sending a list', () => {
   it('sends nothing while texting is off', async () => {
     const [person] = await addPeople(1)
     const { save } = await setUp()
-    vi.stubEnv('TWILIO_AUTH_TOKEN', '')
+    vi.stubEnv('LIVE_SMS_ENABLED', '')
     expect((await save([person.id])).status).toBe(503)
   })
 })
@@ -293,7 +289,7 @@ describe('results', () => {
     // One books on the ordinary page, matched by phone number. One texts back.
     await json('POST /api/appointments/book', { body: { typeId: type.id, startsAt: at('13:00'), name: 'Me', phone: numberOf(0) } })
     const [thread] = await db.select().from(textThreads).where(eq(textThreads.mobile, people[1].mobile!))
-    await db.insert(textMessages).values({ wardId: 1, threadId: thread.id, direction: 'in', body: 'Hi', kind: 'person', status: 'received' })
+    await db.insert(textMessages).values({ wardId: 1, threadId: thread.id, direction: 'in', body: 'Hi', kind: 'person', status: 'received', numberGroup: 'executive_secretary' })
     expect((await results(id)).recipients.map((r) => [r.booked, r.replied])).toEqual([[true, false], [false, true], [false, false]])
     const { lists } = await json('GET /api/portal/outreach', { cookie })
     expect(lists[0]).toMatchObject({ people: 3, waiting: 0, booked: 1, authorName: 'secretary' })
@@ -353,7 +349,7 @@ describe('booking from the link', () => {
     const tools = await setUp()
     const id = await tools.saved([person.id])
     await tools.batch(id)
-    return { ...tools, person, id, token: tokenIn(sent[0].Body) }
+    return { ...tools, person, id, token: tokenIn(bird.sent[0].text) }
   }
 
   it('shows a first name and nothing else about them', async () => {
@@ -386,7 +382,7 @@ describe('booking from the link', () => {
     await db.update(members).set({ textConsentAt: null }).where(eq(members.id, person.id))
     await call('POST', `/api/invite/${token}`, { body: { startsAt: at('13:00'), textsOk: true } })
     expect((await db.select().from(appointments))[0].textsOk).toBe(false)
-    expect(sent).toHaveLength(1)
+    expect(bird.sent).toHaveLength(1)
   })
 
   it('stops working after 60 days, and when the member is deleted', async () => {

@@ -29,26 +29,21 @@
       "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "lds-ward-preview-photos" }]
     },
     // The real site. It has no address and no jobs until it moves, because Vercel still runs both. To switch, take
-    // `crons` out of vercel.json, put the same times here, and add:
+    // `crons` out of vercel.json, put the same times here with "*/10 * * * *" for waiting texts, and add:
     // "routes": [{ "pattern": "ldsward.app", "custom_domain": true }]
     "production": {
       "name": "lds-ward",
-      "vars": { "SITE_STAGE": "production", "APP_URL": "https://ldsward.app" },
+      "vars": { "SITE_STAGE": "production", "APP_URL": "https://ldsward.app", "LIVE_SMS_ENABLED": "off" },
       "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "lds-ward-photos" }],
       "triggers": { "crons": [] },
-      // A deploy stops if one is missing. Without TEXTING_TEST_NUMBERS the site would text everyone, so take it
-      // out of this list only when the number is registered.
+      // A deploy stops if one is missing. Texting needs more, but it's off: see "Texting" in README.md.
       "secrets": {
         "required": [
           "DATABASE_URL",
           "CONNECTION_ENCRYPTION_KEY",
           "SITE_OWNER_EMAIL",
           "GOOGLE_CLIENT_ID",
-          "GOOGLE_CLIENT_SECRET",
-          "TEXTING_TEST_NUMBERS",
-          "TWILIO_ACCOUNT_SID",
-          "TWILIO_AUTH_TOKEN",
-          "TWILIO_MESSAGING_SERVICE_SID"
+          "GOOGLE_CLIENT_SECRET"
         ]
       }
     }

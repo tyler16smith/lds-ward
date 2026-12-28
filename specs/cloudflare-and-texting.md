@@ -17,7 +17,7 @@ Start with one pilot ward on Bird, using all four numbers. Nobody uses texting t
 - Texting stays off for every ward until Phase 7.
 - Follow `CLAUDE.md`, and update it in the same commit when a rule changes. Migrations must work with the old code too: add first, drop in a later deploy.
 - Don't create accounts, buy numbers, submit a registration, spend money or text a real person.
-- Real sending needs `LIVE_SMS_ENABLED`, off by default. Everything is built and tested with a mock provider.
+- Real sending needs `LIVE_SMS_ENABLED`, off by default. `test` texts only `TEXTING_TEST_NUMBERS`, and `on` texts everyone. Everything is built and tested against a stand-in for Bird.
 - `FREEFORM_SMS_ENABLED` is on by default. When it's off, leaders can send only unedited templates, and can't type replies. The server enforces it.
 - Keys come from environment variables. Never commit or log them.
 - Run `npm run check` before calling a phase done.
@@ -93,7 +93,7 @@ Remove the Vercel packages and `vercel.json` in a later deploy.
 - The page has switches for each number and category, plus "Stop all texts". Opening it needs a verified phone.
 
 **Opt-outs**
-- Save them by our number and the person's phone, with no ward. They survive ward moves, imports and deleted members.
+- Save them by our number's group and the person's phone, with no ward. They survive ward moves, imports and deleted members.
 - Keep existing opt-outs. Apply them to all four numbers.
 - STOP blocks everything from that number, including Recommended texts and replies. The other numbers still work.
 - "Stop all texts" blocks all four in our database.
@@ -103,20 +103,37 @@ Remove the Vercel packages and `vercel.json` in a later deploy.
 
 **Done when** a made-up person can verify a phone, opt in, change preferences and opt out, all with the mock.
 
-## Phase 3: Our own send queue
+## Phase 3: Bird and our own send queue
 
-Bird can't schedule texts, so we do.
+Built before Phase 2, so nothing depends on Twilio any more. Bird can't schedule texts, so we do.
 
-- Save every text before sending it, with the time it should go. A Cron Trigger runs every minute and sends what's due.
-- Claim each text in one SQL statement, so two runs can't send the same one.
-- If it's unclear whether a text went out, mark it unknown and never send it again automatically.
-- Check consent, opt-outs, preferences, ward approval and pauses as each text goes out, including replies.
-- Moving or cancelling an appointment cancels its waiting reminders in our database.
+**How a text goes out**
+1. It's saved with the number it goes from, as `queued` if it goes now or `waiting` if it goes later.
+2. One that goes now is handed to Bird right away. A job sends the waiting ones when they're due.
+3. The job claims each text in one SQL statement, so two runs can't send the same one. Then it checks the ward, opt-outs and the appointment again.
+4. Bird's webhook moves it to sent, delivered or failed. Updates come in any order, so a text never goes back a step.
+
+**What Bird's answers mean**
+
+| Answer | What we do |
+| --- | --- |
+| 202 | Save Bird's id |
+| 429, or 503 with `E01033` | It wasn't sent. Wait as long as `Retry-After` says and try again, at most 5 times |
+| `E12077` or `E25000` | They opted out. Save that, and never try again |
+| Any other 4xx | It wasn't sent. Show why |
+| 5xx, no answer, or `E01004` | Ask once more with the same `Idempotency-Key`, which can't send it twice. If that's unclear too, mark it unknown and never send it again |
+
+**The four numbers** are in `text_numbers`, by group, with an optional ward that has its own. Texts from the bishopric go from Executive Secretary. A bishopric list without a booking link goes from Ward. A reply goes from the number they texted.
+
+**The job runs every 10 minutes**, not every minute. Each run wakes the database, and Neon charges for the time it's awake. Only reminders, retries and grouped alerts wait for it. While texting is off, it doesn't touch the database.
+
+- Moving or cancelling an appointment cancels its waiting reminders in our database, right away.
 - A late reminder that no longer makes sense is dropped.
 - Lists still go only between 9 AM and 8 PM Mountain Time.
-- Put sending behind a provider interface, with the mock first. Move booking texts, reminders, lists, repeating lists and leaders' reply alerts onto it, then remove Twilio.
+- Pictures stay with Bird for 30 days. We save their ids and types, and fetch one when a leader looks.
+- Old columns and tables from Twilio stay until a later deploy.
 
-**Done when** reminders and lists work through the mock, and running the job twice at once sends nothing twice.
+**Done when** reminders and lists work against the stand-in, and running the job twice at once sends nothing twice.
 
 ## Phase 4: Replies and inboxes
 
@@ -215,24 +232,28 @@ Confirming a booking still sends a text. Shorten today's wording to fit the same
 
 **Done when** each pause stops waiting texts as well as new ones.
 
-## Phase 7: Bird
+## Phase 7: Turn Bird on
 
-Read the current docs first. Checked on December 28, 2026:
+Checked in Bird's docs and dashboard on December 28, 2026: [sending](https://bird.com/docs/guides/sms/sending-sms), [opt-outs and keywords](https://bird.com/docs/guides/sms/opt-outs-and-keywords), [events](https://bird.com/docs/guides/sms/events), [webhooks](https://bird.com/docs/guides/webhooks), [idempotency](https://bird.com/docs/guides/idempotency), [10DLC](https://bird.com/docs/guides/sms/10dlc), [test numbers](https://bird.com/docs/guides/sms/migrate).
 
-- [Sending](https://bird.com/docs/guides/sms/sending-sms), [opt-outs and keywords](https://bird.com/docs/guides/sms/opt-outs-and-keywords), [events](https://bird.com/docs/guides/sms/events), [webhooks](https://bird.com/docs/guides/webhooks), [idempotency](https://bird.com/docs/guides/idempotency), [10DLC](https://bird.com/docs/guides/sms/10dlc)
-
+**Good to know**
 - All four numbers share one registration. Don't build per-ward registration. Keep the company, app and support names in settings.
-- Set `from` and the category every time. Don't send `scheduled_at` or `track_clicks`, because Bird rejects them.
-- Send an `Idempotency-Key`. Bird keeps it for 3 hours, so our own database is what prevents duplicates.
-- Subscribe to `sms.received`, `sms.sent`, `sms.delivered`, `sms.undelivered`, `sms.failed`, `sms.rejected`, `sms.expired` and `sms_suppression.created`. Ignore types we don't know.
-- Check the signature on the raw body, refuse timestamps over 5 minutes old, skip a `webhook-id` we've seen, and handle events out of order.
-- Bird sends the STOP, START and HELP replies, with our wording for each number. Never send a second one.
-- Save Bird's opt-outs in our database. Bird has no documented event for START, so rely on `sms.received` if it's confirmed to include START.
+- Bird checks the owner's ID and the business before it takes a registration.
+- Countries are blocked until turned on. Turn on only the United States.
+- US stop words: stop, stopall, unsubscribe, cancel, end, quit, revoke, optout, opt out. Start words: start, unstop. Bird answers these and HELP itself, so we never send a second answer. Its HELP answer doesn't name us, so write our own for each number.
+- There's no free sandbox. Bird has test numbers that act out each result, but they need a real number to send from, and they're billed.
+- Bird rejects `scheduled_at` and `track_clicks`.
 - "Stop all texts" and plain-language opt-outs stay in our database only. A manual block in Bird might survive START.
-- On 429, wait as long as `Retry-After` says. On 402, alert Tyler that the balance is empty.
-- Test with fake payloads. Then the pilot: Tyler's own phone, then a few leaders, then one ward.
 
-**Done when** every fake payload is handled and nothing reaches Bird with `LIVE_SMS_ENABLED` off.
+**In order**
+1. Tyler: verify ID and business, then register the brand and campaign.
+2. Tyler: turn on the United States, add money and buy four numbers. Save them with `npm run text:numbers`.
+3. Add a webhook to `/api/bird/webhook` for `sms.received`, `sms.accepted`, `sms.sent`, `sms.delivered`, `sms.undelivered`, `sms.failed`, `sms.rejected`, `sms.expired` and `sms_suppression.created`.
+4. Set `BIRD_API_KEY`, `BIRD_WEBHOOK_SECRET` and `TEXTING_TEST_NUMBERS`, then `LIVE_SMS_ENABLED` to `test`.
+5. Text Bird's test numbers, then Tyler's own phone. Check that START arrives as `sms.received`, because the docs don't say so.
+6. A few leaders, then one ward, with `LIVE_SMS_ENABLED` set to `on`.
+
+**Done when** the pilot ward has sent, received, stopped and started again on all four numbers.
 
 ## Tests must cover
 
@@ -242,7 +263,7 @@ Read the current docs first. Checked on December 28, 2026:
 - STOP blocks one number, including Recommended texts and replies, while the others work. START resumes only that number.
 - SETTINGS opts nobody out.
 - `FREEFORM_SMS_ENABLED` off: no API path sends custom text.
-- `LIVE_SMS_ENABLED` off: nothing reaches Bird.
+- `LIVE_SMS_ENABLED` off: nothing reaches Bird. On `test`, only the test numbers do.
 - Segment counts, and every unedited template in 1 segment with the longest ward name and dates.
 - Repeated webhooks, overlapping queue runs and unclear failures never send a text twice.
 - Moved and cancelled appointments don't send old reminders.

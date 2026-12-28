@@ -3,7 +3,7 @@ import type { PgColumn } from 'drizzle-orm/pg-core'
 import { db } from './db.ts'
 import { only } from './http.ts'
 import { settings, wardOldSlugs, wards } from './schema.ts'
-import { appUrl } from './twilio.ts'
+import { appUrl } from './host.ts'
 
 /** The ward a request is for. */
 export type Ward = Pick<typeof wards.$inferSelect, 'id' | 'slug' | 'texting'>

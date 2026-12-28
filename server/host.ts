@@ -63,3 +63,9 @@ export function stage(): Stage {
 
 /** Whether cookies are only sent over https. */
 export const secureCookies = () => stage() !== 'local' || process.env.NODE_ENV === 'production'
+
+/** The site's address, with no slash at the end. Never taken from a request, which could make it up. */
+export function appUrl() {
+  const url = process.env.APP_URL?.trim().replace(/\/+$/, '') || null
+  return url ?? (stage() === 'production' ? null : 'http://localhost:5173')
+}

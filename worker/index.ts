@@ -2,6 +2,7 @@ import { waitUntil } from 'cloudflare:workers'
 import { app } from '../server/app.ts'
 import { dailyJob } from '../server/daily.ts'
 import { requireStage, runOn } from '../server/host.ts'
+import { sendWaiting } from '../server/queue.ts'
 import { sendRepeats } from '../server/repeats.ts'
 import { isBookingLink, pageFor, redirectFrom, SECURITY_HEADERS } from '../shared/hosting.ts'
 
@@ -45,6 +46,7 @@ async function site(request: Request, url: URL, { ASSETS }: Env) {
 const JOBS: Record<string, () => Promise<object>> = {
   '0 12 * * *': dailyJob,
   '0 18 * * *': sendRepeats,
+  '*/10 * * * *': sendWaiting,
 }
 
 export default {

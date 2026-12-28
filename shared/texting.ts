@@ -1,11 +1,12 @@
 /** Who the ward may text, how phone numbers are stored, and what texts say. */
 
 /**
- * on: everyone gets real texts. Only the real site can be in this mode, once TEXTING_TEST_NUMBERS is gone.
- * test: Twilio is set up, but only TEXTING_TEST_NUMBERS get real texts. The real site refuses other numbers
- *   and doesn't offer texts to the public. Anywhere else, other numbers' texts are simulated.
- * simulated: no Twilio keys. Texts are saved and nothing is sent.
- * off: the real site without keys. Nobody is offered texts.
+ * What LIVE_SMS_ENABLED allows. See server/sms.ts.
+ * on: everyone gets real texts. Only the real site can be in this mode.
+ * test: only TEXTING_TEST_NUMBERS get real texts. The real site refuses other numbers and doesn't offer texts
+ *   to the public. Anywhere else, other numbers' texts are simulated.
+ * simulated: not the real site, and nothing is really sent. Texts are saved.
+ * off: the real site, not texting yet. Nobody is offered texts.
  */
 export type TextingMode = 'on' | 'test' | 'simulated' | 'off'
 
@@ -19,6 +20,25 @@ export const ORGANIZATION_LABELS: Record<Organization, string> = {
   elders_quorum: 'Elders Quorum',
   relief_society: 'Relief Society',
 }
+
+/** The four numbers every ward shares. Members see these names, so never call one "Bishop" or "Bishopric". */
+export const NUMBER_GROUPS = ['executive_secretary', 'elders_quorum', 'relief_society', 'ward'] as const
+export type NumberGroup = (typeof NUMBER_GROUPS)[number]
+export const NUMBER_LABELS: Record<NumberGroup, string> = {
+  executive_secretary: 'Executive Secretary',
+  ...ORGANIZATION_LABELS,
+  ward: 'Ward',
+}
+
+/** The number a group texts from. Null is the bishopric. */
+export const numberFor = (organization: Organization | null): NumberGroup => organization ?? 'executive_secretary'
+/** A list with a booking link is about meeting with someone. The bishopric's other lists are news for the ward. */
+export const numberForList = (organization: Organization | null, typeId: number | null): NumberGroup =>
+  organization ?? (typeId === null ? 'ward' : 'executive_secretary')
+/** Every number a group's texts can go from. */
+export const numbersOf = (organization: Organization | null): NumberGroup[] => (organization ? [organization] : ['executive_secretary', 'ward'])
+/** Who reads what comes to a number. */
+export const readerOf = (group: NumberGroup): Organization | null => ORGANIZATIONS.find((o) => o === group) ?? null
 
 /** A starting suggestion. A leader can choose the other one. */
 export function organizationFor(gender: Gender | null | undefined): Organization | null {
@@ -76,18 +96,16 @@ export const APPOINTMENT_TEXT_CONSENT =
   'Text me a confirmation and reminders for this appointment. Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help.'
 
 /**
- * Where a text is. Twilio's updates can arrive out of order, so a text only moves to a later step:
+ * Where a text is. Bird's updates can arrive out of order, so a text only moves to a later step:
  * the numbers say which. See moveForward() in server/texting.ts.
  */
 export const TEXT_STEPS = {
-  /** Saved here, and on its way to Twilio. */
+  /** Saved here, to send later. */
+  waiting: 0,
+  /** Handed to Bird, or about to be. */
   queued: 0,
-  /** We don't know if Twilio got it. Never sent again on its own, because it may have gone out. */
+  /** We don't know if Bird got it. Never sent again on its own, because it may have gone out. */
   unknown: 0,
-  /** Twilio will send it later. */
-  scheduled: 1,
-  /** We asked Twilio not to send it, and it hasn't said yes yet. */
-  cancelling: 1,
   sent: 2,
   delivered: 3,
   failed: 3,
@@ -98,78 +116,58 @@ export const TEXT_STEPS = {
 } as const
 export type TextStatus = keyof typeof TEXT_STEPS
 
-/** Twilio's words for a text's status, in ours. */
-export function fromTwilioStatus(status: string): TextStatus | null {
-  switch (status) {
-    case 'accepted':
-    case 'queued':
-    case 'sending':
-      return 'queued'
-    case 'scheduled':
-      return 'scheduled'
-    case 'sent':
-      return 'sent'
-    case 'delivered':
-    case 'read':
-      return 'delivered'
-    case 'failed':
-    case 'undelivered':
-      return 'failed'
-    case 'canceled':
-      return 'cancelled'
-    default:
-      return null
-  }
+/** Bird's word for someone who replied STOP. */
+export const OPTED_OUT = 'recipient_opted_out'
+
+const BAD_NUMBER: Record<string, string> = {
+  invalid_destination: 'this isn’t a working phone number.',
+  landline_unreachable: 'this isn’t a mobile number.',
+  blocked_by_recipient: 'their phone blocks our texts.',
+  [OPTED_OUT]: 'they replied STOP.',
 }
-
-/** Twilio's code for someone who replied STOP. */
-export const OPTED_OUT_CODE = 21610
-
-const BAD_NUMBER: Record<number, string> = {
-  21211: 'this isn’t a working phone number.',
-  21408: 'we can’t text numbers in that country.',
-  21610: 'they replied STOP.',
-  21612: 'we can’t text this number.',
-  21614: 'this isn’t a mobile number.',
-  30004: 'their phone or carrier blocks our texts.',
-  30005: 'this number may not be in service.',
-  30006: 'this isn’t a mobile number.',
+const OTHER_REASONS: Record<string, string> = {
+  unreachable: 'their phone was off or had no service.',
+  blocked_by_carrier: 'the carrier filtered it as spam.',
+  content_rejected: 'the carrier filtered it as spam.',
+  sender_unregistered: 'our number isn’t registered with the carriers yet.',
+  no_number: 'this group doesn’t have a number yet.',
+  insufficient_balance: 'the texting account is out of money.',
+  provider_unavailable: 'the phone network was down.',
+  busy: 'the texting service was too busy.',
+  too_late: 'it waited too long to go out.',
+  stopped: 'texting was turned off.',
 }
 
 /** Whether trying the same number again would fail the same way. */
-export const isBadNumber = (code: number | null) => code !== null && code in BAD_NUMBER
+export const isBadNumber = (error: string | null) => error !== null && error in BAD_NUMBER
 
 /** Why a text failed, in plain words. Reads after "Not sent: ". */
-export function whyNotSent(code: number | null) {
-  if (code !== null && BAD_NUMBER[code]) return BAD_NUMBER[code]
-  if (code === 30003) return 'their phone was off or had no service.'
-  if (code === 30007) return 'the carrier filtered it as spam.'
-  if (code === 30034) return 'the ward’s number isn’t registered with the carriers yet.'
-  return code === null ? 'something went wrong.' : `something went wrong (Twilio error ${code}).`
-}
+export const whyNotSent = (error: string | null) =>
+  (error && (BAD_NUMBER[error] ?? OTHER_REASONS[error])) || (error ? `something went wrong (${error}).` : 'something went wrong.')
 
 /** The longest message a leader can type. Leaves room for the words added to a first text. */
 export const MAX_TEXT = 1200
 
-/** Every group shares one number, so a text starts with who it's from, like "Relief Society: ". The first one names the ward. */
-export const signedText = (organization: Organization | null, body: string) =>
-  `${organization ? ORGANIZATION_LABELS[organization] : 'Bishopric'}: ${body}`
+/** A text starts with who it's from, like "Relief Society: ". */
+export const signedText = (group: NumberGroup, body: string) => `${NUMBER_LABELS[group]}: ${body}`
 
-const saveNumber = (wardName: string) => `Please save this number as ${wardName}`
+const saveNumber = (wardName: string, group: NumberGroup) =>
+  `Please save this number as ${wardName}${group === 'ward' ? '' : ` ${NUMBER_LABELS[group]}`}`
 
-/** The first text anyone gets also says which ward this is and how to stop. */
-export const firstText = (wardName: string, organization: Organization | null, body: string) =>
-  `${signedText(organization, body)}\n\n${saveNumber(wardName)}, and don't text private details. Reply STOP to opt out.`
+/** The first text someone gets from each number also says which ward this is and how to stop. */
+export const firstText = (wardName: string, group: NumberGroup, body: string) =>
+  `${signedText(group, body)}\n\n${saveNumber(wardName, group)}, and don't text private details. Reply STOP to opt out.`
 
-// Twilio's own list. Used only if Advanced Opt-Out is off and it doesn't say which one was sent.
-const STOP_WORDS = ['STOP', 'UNSUBSCRIBE', 'END', 'QUIT', 'STOPALL', 'REVOKE', 'OPTOUT', 'CANCEL']
+// Bird's own lists for the United States. It answers these itself, and STOP blocks that number there too.
+const STOP_WORDS = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REVOKE', 'OPTOUT', 'OPT OUT']
+const START_WORDS = ['START', 'UNSTOP']
 
-/** Whether a text asks us to stop or start. */
-export function optOutIn(body: string, twilioSays?: string): 'STOP' | 'START' | null {
-  if (twilioSays) return twilioSays === 'STOP' || twilioSays === 'START' ? twilioSays : null
-  const word = body.trim().toUpperCase()
+/** Whether a text is one of the words that carriers give a meaning, however it's typed. */
+export function keywordIn(body: string): 'STOP' | 'START' | 'HELP' | null {
+  const word = body.trim().replace(/[.!]+$/, '').replace(/\s+/g, ' ').toUpperCase()
   if (STOP_WORDS.includes(word)) return 'STOP'
-  return word === 'START' || word === 'UNSTOP' ? 'START' : null
+  if (START_WORDS.includes(word)) return 'START'
+  return word === 'HELP' ? 'HELP' : null
 }
 
 // Praise and thanks. Not a sad face or a thumbs down, which a leader would want to see.
@@ -204,8 +202,8 @@ export const ALERT_CONSENT =
   'Text me when someone replies to my texts. Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help.'
 
 /** Texts to leaders. They never quote a reply, because phones show texts on their lock screens. */
-export const alertsOnText = (wardName: string) =>
-  `Reply alerts are on. We'll text you when someone replies. ${saveNumber(wardName)}. Reply STOP to opt out.`
+export const alertsOnText = (wardName: string, group: NumberGroup) =>
+  `Reply alerts are on. We'll text you when someone replies. ${saveNumber(wardName, group)}. Reply STOP to opt out.`
 export const alertText = (who: string, toThem: boolean, link: string) =>
   `${who} ${toThem ? 'replied to your text' : 'texted the ward'}. Read and answer: ${link}`
 export const moreAlertsText = (link: string) => `More people texted back. Read and answer: ${link}`
@@ -222,21 +220,17 @@ const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-/** Twilio schedules texts from 15 minutes to 35 days ahead. A little inside that, so a slow request still fits. */
-const SOONEST = 16 * MINUTE
-export const LATEST_REMINDER = 35 * DAY - HOUR
+/** Any sooner, and it would arrive right after the text about booking. */
+const SOONEST = 15 * MINUTE
 
 export type Reminder = { reminder: 'day' | 'hour'; sendAt: Date }
 
-/** The reminders that can be scheduled now. The daily job adds the rest as they come into range. */
+/** The reminders still to come. */
 export function remindersFor(startsAt: Date, now = new Date()): Reminder[] {
   const before = (ms: number) => new Date(startsAt.getTime() - ms)
   const all: Reminder[] = [
     { reminder: 'day', sendAt: before(DAY) },
     { reminder: 'hour', sendAt: before(HOUR) },
   ]
-  return all.filter(({ sendAt }) => {
-    const wait = sendAt.getTime() - now.getTime()
-    return wait >= SOONEST && wait <= LATEST_REMINDER
-  })
+  return all.filter(({ sendAt }) => sendAt.getTime() - now.getTime() >= SOONEST)
 }

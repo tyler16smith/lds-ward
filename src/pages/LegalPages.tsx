@@ -75,9 +75,9 @@ export function PrivacyPage() {
           or tell a ward leader.
         </p>
         <p>
-          A company called Twilio carries the texts for us. The bishopric and executive secretaries can read them, and
-          a presidency can read texts to and from it, so please don’t text private details. Pictures and videos you text us stay with Twilio, and the same leaders can open
-          them here. We delete texts after 12 months. Your number is used for ward messages and
+          A company called Bird carries the texts for us. The bishopric and executive secretaries can read them, and
+          a presidency can read texts to and from it, so please don’t text private details. Bird keeps pictures and videos you text us for 30 days, and the same
+          leaders can open them here until then. We delete texts after 12 months. Your number is used for ward messages and
           is never sold or shared for marketing.
         </p>
         <p>

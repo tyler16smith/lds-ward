@@ -1,12 +1,13 @@
 import { and, asc, eq, exists, gte, isNotNull, lte, sql } from 'drizzle-orm'
 import { canSendList, nextRepeat, retriesSince, whoGetsRepeat } from '../shared/outreach.ts'
+import { numberForList } from '../shared/texting.ts'
 import { addDays, wardToday } from '../shared/time.ts'
 import { db } from './db.ts'
 import { chosenMembers, directoryOf, isWaiting, sendBatch } from './outreach.ts'
 import { ownTypes } from './presidency.ts'
 import { openTimesFor } from './schedule.ts'
 import { appointmentTypes, outreach, outreachRecipients, outreachRepeats, wards } from './schema.ts'
-import { textingMode } from './twilio.ts'
+import { textingMode } from './sms.ts'
 import { wardColumns, type Ward } from './ward.ts'
 
 /** Sends the lists that repeat. A job runs this once a day, around noon in the ward (see `crons` in vercel.json). */
@@ -35,7 +36,7 @@ async function hasTimes(ward: Ward, { typeId, organization }: Repeat) {
 async function makeList(ward: Ward, repeat: Repeat) {
   const isLate = repeat.nextOn < addDays(wardToday(), -LATE_DAYS)
   if (!isLate && !(await hasTimes(ward, repeat))) return false
-  const { people, groups } = await directoryOf(ward, repeat.organization)
+  const { people, groups } = await directoryOf(ward, repeat.organization, [numberForList(repeat.organization, repeat.typeId)])
   const chosen = isLate ? [] : whoGetsRepeat(people, groups, repeat.rule, repeat.typeId).map((p) => p.id)
   const members = chosenMembers(ward, repeat.organization, chosen)
   // One statement. Moving the date is what claims it, so running this twice makes one list, and

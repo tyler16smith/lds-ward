@@ -23,7 +23,7 @@ import {
 } from './google.ts'
 import { appointments, calendarFeeds, googleCalendars, leaders, portalUsers, wards } from './schema.ts'
 import { seal, unseal } from './seal.ts'
-import { appUrl } from './twilio.ts'
+import { appUrl } from './host.ts'
 import { wardUrl, type Ward } from './ward.ts'
 
 /**

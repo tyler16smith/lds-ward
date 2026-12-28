@@ -170,7 +170,7 @@ export function createDemoWard({ origin }: { origin: string }): DemoWard {
   const textsOf = (memberId: number) => texts.get(memberId) ?? []
   function addText(memberId: number, body: string, fromWard = true) {
     const before = textsOf(memberId)
-    const signed = before.some((t) => t.fromWard) ? signedText(null, body) : firstText(DEMO_WARD.name, null, body)
+    const signed = before.some((t) => t.fromWard) ? signedText('executive_secretary', body) : firstText(DEMO_WARD.name, 'executive_secretary', body)
     const text = fromWard ? signed : body
     texts.set(memberId, [...before, { id: nextId(), fromWard, body: text, at: now() }])
     changed()
@@ -306,7 +306,7 @@ export function createDemoWard({ origin }: { origin: string }): DemoWard {
         recipients: list.rows.map(({ token: _token, ...row }) => ({
           ...row,
           name: members.find((m) => m.id === row.memberId)!.name,
-          errorCode: null,
+          error: null,
           simulated: false,
           // The demo has no inbox to open.
           threadId: null,

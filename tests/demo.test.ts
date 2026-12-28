@@ -42,7 +42,7 @@ it('goes from a list to a booking, a reminder and a second list', async () => {
   const id = await send(everyone.map((p) => p.id))
 
   // The same words as a real first text.
-  expect(ward.state().texts[0].body).toMatch(/^Bishopric: Hi Abby, .*\n\nPlease save this number as Sample Ward, and don't text private details\. Reply STOP to opt out\.$/)
+  expect(ward.state().texts[0].body).toMatch(/^Executive Secretary: Hi Abby, .*\n\nPlease save this number as Sample Ward Executive Secretary, and don't text private details\. Reply STOP to opt out\.$/)
   expect(ward.state().step).toBe('open')
   await call('GET /api/invite/:token', { token: token() })
   expect(ward.state().step).toBe('book')
@@ -50,7 +50,7 @@ it('goes from a list to a booking, a reminder and a second list', async () => {
   await book()
   expect(ward.state()).toMatchObject({ step: 'booked', reminder: 'day' })
   await vi.advanceTimersByTimeAsync(2000)
-  expect(ward.state().texts.at(-1)!.body).toMatch(/^Bishopric: You're set with /)
+  expect(ward.state().texts.at(-1)!.body).toMatch(/^Executive Secretary: You're set with /)
 
   await vi.advanceTimersByTimeAsync(60_000)
   const { recipients } = await call('GET /api/portal/outreach/:id', { id })
@@ -63,7 +63,7 @@ it('goes from a list to a booking, a reminder and a second list', async () => {
   ward.skipToReminder()
   await vi.advanceTimersByTimeAsync(2000)
   expect(ward.state()).toMatchObject({ step: 'reminded', skips: 1 })
-  expect(ward.state().texts.at(-1)!.body).toMatch(/^Bishopric: Reminder: your appointment with /)
+  expect(ward.state().texts.at(-1)!.body).toMatch(/^Executive Secretary: Reminder: your appointment with /)
 
   // The phone becomes someone who's on the new list.
   await send(left.map((r) => r.memberId))

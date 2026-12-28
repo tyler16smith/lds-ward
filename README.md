@@ -56,7 +56,7 @@ npm run ward:add
 
 It prints a temporary password for the ward's first leader, who fills in the rest from the portal. To change a ward's address, run `npm run ward:rename -- <old> <new>`. Old links keep working. Both use the database in `DATABASE_URL`.
 
-Only one ward can text, because the site has one Twilio number and it's registered to that ward. The others don't show texting at all.
+Only one ward can text for now. The others don't show texting at all.
 
 Addresses from before there were several wards, like `/calendar`, go to the 172nd.
 
@@ -109,26 +109,35 @@ It needs the Workers Paid plan, because checking a password takes more time than
 
 ## Texting
 
-Without the Twilio settings, the site works as usual: locally, texts are saved and marked "Not really sent", and the real site doesn't offer them.
+Texts go through [Bird](https://bird.com). Until it's set up, the site works as usual: locally, texts are saved and marked "Not really sent", and the real site doesn't offer them.
 
-1. In Twilio, buy a US number and register it for A2P 10DLC. Until that's approved, US carriers block every text (error 30034).
-2. Create a Messaging Service, add the number to it, and turn on Advanced Opt-Out, so Twilio answers STOP and HELP.
-3. Set the service's incoming webhook to `https://<your site>/api/twilio/inbound` and its status callback to `https://<your site>/api/twilio/status`, both POST.
-4. In Vercel, add these for Production, then deploy:
+Every ward shares four numbers: Executive Secretary, Elders Quorum, Relief Society and Ward. The number someone texts decides who reads it. STOP to one number stops only that one, for every ward.
+
+Turn it on only after the site is on Cloudflare, because Vercel doesn't run the job that sends reminders.
+
+1. In Bird, verify the business, register the brand and a 10DLC campaign, turn on texting to the United States, and buy four numbers.
+2. Add a webhook to `https://<your site>/api/bird/webhook` for every `sms.` event and `sms_suppression.created`.
+3. Save the numbers: `npm run text:numbers -- executive_secretary=801-555-0100 elders_quorum=801-555-0101 relief_society=801-555-0102 ward=801-555-0103`. Without any, it lists the ones saved. Add `--hosted` for a database that isn't on your computer.
+4. Set these on the Worker, with `LIVE_SMS_ENABLED` as `test` first:
 
 | Setting | What it is |
 | --- | --- |
-| `APP_URL` | The site's address, like `https://example.org`. It has to match the address in Twilio exactly, because Twilio's signature covers it. |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | From the Twilio console |
-| `TWILIO_MESSAGING_SERVICE_SID` | Starts with `MG` |
-| `CRON_SECRET` | Any random text of 16 characters or more. Vercel sends it with the daily jobs. |
-| `TEXTING_TEST_NUMBERS` | Optional. The only numbers the site may text, separated by commas. Remove it to text everyone. |
+| `APP_URL` | The site's address, like `https://example.org`. Links in texts start with it. |
+| `BIRD_API_KEY` | From Bird. Starts with `bk_us1_` or `bk_eu1_`. |
+| `BIRD_WEBHOOK_SECRET` | From the webhook in Bird. Starts with `whsec_`. |
+| `LIVE_SMS_ENABLED` | `off`, `test` (only the test numbers get texts) or `on` (everyone). Anything else means off. |
+| `TEXTING_TEST_NUMBERS` | The numbers `test` allows, separated by commas |
+| `CRON_SECRET` | Only on Vercel: any random text of 16 characters or more. It sends it with the daily jobs. |
 
-The daily job adds reminders for appointments more than 35 days away, tries again to cancel reminders, syncs leaders' calendars, and deletes old texts and notes. After the first deploy, press **Run** on it under Settings → Cron Jobs and check that it answers 200.
+Only the real site can text everyone. While it says `test`, it refuses every other number and the public booking page doesn’t offer texts. Anywhere else, texts to other numbers are saved but not sent.
 
-A second job, `/api/cron/lists`, sends lists that repeat. It runs around noon in Utah, because lists only go out between 9 AM and 8 PM. Pressing **Run** on it really sends any that are due.
+The jobs, in `worker/index.ts`:
 
-Only the real site can text everyone, and only without `TEXTING_TEST_NUMBERS`. **Set it before the Twilio settings and keep it until the number is registered**, or people will sign up for texts that carriers block. With it, the real site refuses every other number and the public booking page doesn’t offer texts. Anywhere else, texts to other numbers are saved but not sent. Vercel applies a changed setting on the next deploy.
+- **Every 10 minutes** it sends reminders and anything Bird was too busy for. It isn't every minute because each run wakes the database, which costs money while it's awake. A reminder can be up to 10 minutes late. While texting is off, it does nothing.
+- **Daily** it adds missing reminders, syncs leaders' calendars, and deletes old texts and notes.
+- **Around noon in Utah** it sends lists that repeat, because lists only go out between 9 AM and 8 PM. Running it by hand really sends any that are due.
+
+On Vercel, only the last two run, at `/api/cron/daily` and `/api/cron/lists`.
 
 ## Callings
 
@@ -150,7 +159,7 @@ Elders Quorum and Relief Society presidencies can run their own schedules, lists
 2. Gives them an account under **Portal accounts** with the presidency's role, and chooses which leader they are.
 3. Adds an appointment type for that presidency under **Schedules**, like "Elders Quorum ministering interview," once the leaders take appointments. One type can't mix a presidency with other leaders.
 
-They can text only members whose organization is set under **Members**. The ward has one number, so each text starts with the group it's from, like "Relief Society:". The first one also asks them to save the number under the ward's name. A reply goes to whoever texted that person last. If two groups texted them in the last 3 days, we can't tell which one they're answering, so only the bishopric and secretaries see the reply.
+They can text only members whose organization is set under **Members**. Each group has its own number, and each text starts with who it's from, like "Relief Society:". The first one also asks them to save the number under that name. A reply goes to the group whose number it came to.
 
 ## Signing in with Google
 

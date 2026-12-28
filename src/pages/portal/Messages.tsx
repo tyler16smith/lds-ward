@@ -182,13 +182,13 @@ function ThreadListSkeleton() {
   )
 }
 
-function statusLine({ status, errorCode, sendAt }: Message) {
+function statusLine({ status, error, sendAt }: Message) {
   switch (status) {
     case 'failed':
-      return `Not sent: ${whyNotSent(errorCode)}`
+      return `Not sent: ${whyNotSent(error)}`
     case 'unknown':
       return 'We can’t tell if this went out. Check with them before sending it again.'
-    case 'scheduled':
+    case 'waiting':
       return `Goes out ${formatInstant(sendAt!)}`
     case 'simulated':
       return 'Not really sent'
@@ -203,7 +203,7 @@ function statusLine({ status, errorCode, sendAt }: Message) {
 
 const mediaClass = 'size-40 rounded-card sm:size-48'
 
-/** The pictures and videos that came with a text. Twilio keeps them, so they load on their own. */
+/** The pictures and videos that came with a text. Bird keeps them for 30 days, so they load on their own. */
 function Attachments({ id, count, from }: { id: number; count: number; from: string }) {
   const request = useApi('GET /api/portal/texts/:id/media', { id })
   if (request.error) {
@@ -254,7 +254,7 @@ const PAUSE = 15 * 60 * 1000
 /** One text or appointment line, with the time above it after a pause and the sender's name when it changes. */
 function Item({ message, before, from }: { message: Message; before?: Message; from: string }) {
   const { direction, body, pictures, status } = message
-  const waiting = status === 'scheduled'
+  const waiting = status === 'waiting'
   const paused = !before || new Date(sentAt(message)).getTime() - new Date(sentAt(before)).getTime() > PAUSE
   // One that hasn't gone out says when it will, underneath.
   const time = paused && !waiting && (

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, sql } from 'drizzle-orm'
+import { asc, desc, eq, getTableColumns, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
   announcementInput,
@@ -17,7 +17,7 @@ import { NEEDS_MOBILE, organizationFor, toMobile } from '../../shared/texting.ts
 import { matchMembers } from '../../shared/memberImport.ts'
 import { addWithCallings, callingsByMember, release } from '../callings.ts'
 import { db, rowsOf } from '../db.ts'
-import { badRequest, changes, conflict, only, unavailable } from '../http.ts'
+import { badRequest, changes, conflict, only } from '../http.ts'
 import { leaderRoute } from '../route.ts'
 import {
   announcements,
@@ -39,9 +39,8 @@ import {
   sacramentPrograms,
   settings,
   surveyResponses,
-  textOptOuts,
 } from '../schema.ts'
-import { linkThread, linkThreads, stopTextsFor } from '../texting.ts'
+import { linkThread, linkThreads, stoppedAll, stopTextsFor } from '../texting.ts'
 import { removeUnusedUpload } from '../uploads.ts'
 import { inWard } from '../ward.ts'
 
@@ -159,11 +158,10 @@ export function registerPortalRoutes(app: Hono) {
         .select({
           ...memberColumns,
           consentRecordedBy: portalUsers.name,
-          optedOut: sql<boolean>`${textOptOuts.mobile} IS NOT NULL`,
+          optedOut: stoppedAll(['executive_secretary'], members.mobile),
         })
         .from(members)
         .leftJoin(portalUsers, eq(portalUsers.id, members.textConsentBy))
-        .leftJoin(textOptOuts, and(eq(textOptOuts.wardId, members.wardId), eq(textOptOuts.mobile, members.mobile)))
         .where(inWard(members, ward))
         .orderBy(asc(members.name)),
       callingsByMember(ward),
@@ -226,9 +224,7 @@ export function registerPortalRoutes(app: Hono) {
     only(await db.select({ id: members.id }).from(members).where(inWard(members, ward, eq(members.id, id))))
     // First, because it refuses if people are still coming to meet them.
     await release(ward, await db.select({ id: leaders.id, name: leaders.name }).from(leaders).where(inWard(leaders, ward, eq(leaders.memberId, id))))
-    if (!(await stopTextsFor(id))) {
-      throw unavailable('We couldn’t cancel a reminder text that’s set for them. Try again in a minute.')
-    }
+    await stopTextsFor(id)
     const surveys = await db
       .select({ photoUrl: surveyResponses.photoUrl })
       .from(surveyResponses)

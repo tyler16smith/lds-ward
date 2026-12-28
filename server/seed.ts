@@ -57,7 +57,7 @@ async function reset() {
       leader_hours, leader_date_changes, events, announcements,
       leaders, settings, ward_old_slugs, wards,
       calendar_feeds, google_calendars, outreach_recipients, outreach, outreach_repeats,
-      text_reads, text_messages, text_threads, text_opt_outs
+      text_reads, text_messages, text_threads, text_opt_outs, text_stops, text_numbers
     RESTART IDENTITY CASCADE
   `)
 }

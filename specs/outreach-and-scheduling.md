@@ -1,6 +1,6 @@
 # Texting, leader schedules and calendar sync
 
-**Status:** All six phases are built, 2026-12-24. Real Google and Twilio accounts haven't been tried yet.
+**Status:** All six phases are built, 2026-12-24. Real Google and Twilio accounts haven't been tried yet. Texting moved from Twilio to Bird on 2026-12-28, so `specs/cloudflare-and-texting.md` replaces everything here about Twilio, one shared number and who a reply belongs to.
 
 A secretary picks a list of members, texts each one a link, and members book their own time with the bishop or a counselor. Replies come back to one shared inbox. Bookings show up on each leader's own Google or Apple calendar, and the leader's other commitments keep those times from being offered.
 

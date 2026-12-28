@@ -72,7 +72,7 @@ export default function MyAlerts({ role }: { role: Role }) {
               {modeNote[data.mode] && <Notice>{modeNote[data.mode]}</Notice>}
               {data.on && data.stopped && (
                 <Notice tone="error">
-                  This number replied STOP, so your alerts aren’t reaching you. Text START to the ward’s number to get them again.
+                  This number replied STOP, so your alerts aren’t reaching you. Text START to the number they came from to get them again.
                 </Notice>
               )}
               <Card>

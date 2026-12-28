@@ -34,6 +34,7 @@ import {
   ORGANIZATION_LABELS,
   ORGANIZATIONS,
   whyNotSent,
+  numberForList,
   type NoTextReason,
   type TextingMode,
 } from '../../../shared/texting.ts'
@@ -332,7 +333,7 @@ function Compose({
   const type = linked ? about : undefined
   const link = linkStart + 'x'.repeat(tokenLength)
   const example = chosen[0]
-  const sizes = chosen.map((p) => measure(previewFor(body, p, { wardName, organization: presidency, link })))
+  const sizes = chosen.map((p) => measure(previewFor(body, p, { wardName, group: numberForList(presidency, type?.id ?? null), link })))
   const billed = sizes.reduce((total, s) => total + s.texts, 0)
   const written = measure(fillIn(body, { name: 'Sam', link }))
   const plain = plainPunctuation(body)
@@ -546,7 +547,7 @@ function Compose({
           <div>
             <h3 className="text-lg">{example ? `What ${example.name} will see` : 'What they’ll see'}</h3>
             <p className="mt-2 max-w-md rounded-card rounded-bl-md bg-subtle px-4 py-2.5 wrap-anywhere whitespace-pre-line">
-              {previewFor(body.trim(), example ?? { name: 'Sam', textedBefore: false }, { wardName, organization: presidency, link })}
+              {previewFor(body.trim(), example ?? { name: 'Sam', textedBefore: false }, { wardName, group: numberForList(presidency, type?.id ?? null), link })}
             </p>
             {example && (
               <p className="mt-2 text-sm text-muted">
@@ -680,7 +681,7 @@ function NewList({
 }) {
   const directory = useApi('GET /api/portal/outreach/people')
   return (
-    <Page title="Text a list" back={back} intro="Each person gets their own text from the ward’s number. Nobody sees who else got one.">
+    <Page title="Text a list" back={back} intro="Each person gets their own text, from a shared number and not your phone. Nobody sees who else got one.">
       <Load request={directory} skeleton={<ComposeSkeleton />}>
         {(data) => <Compose directory={data} draft={firstDraft(role, data, type)} userName={userName} role={role} onSaved={onSaved} />}
       </Load>
@@ -739,14 +740,14 @@ const filters: { key: string; label: string; shows: (r: Recipient) => boolean }[
   { key: 'waiting', label: 'Not texted yet', shows: (r) => r.outcome === 'waiting' || r.outcome === 'sending' },
 ]
 
-function outcomeLine({ outcome, errorCode, skipReason, simulated }: Recipient) {
+function outcomeLine({ outcome, error, skipReason, simulated }: Recipient) {
   switch (outcome) {
     case 'waiting':
       return 'Not texted yet'
     case 'sending':
       return 'Sending'
     case 'failed':
-      return `Not sent: ${whyNotSent(errorCode)}`
+      return `Not sent: ${whyNotSent(error)}`
     case 'unknown':
       return 'We can’t tell if this went out. Check with them before texting again.'
     case 'skipped':
@@ -822,7 +823,7 @@ function Progress({
           ? 'Keep this page open.'
           : error ||
             (trouble
-              ? 'Twilio isn’t taking our texts, so we stopped. Check the setup, or try again in a few minutes.'
+              ? 'Bird isn’t taking our texts, so we stopped. Check the setup, or try again in a few minutes.'
               : waiting > 0 && `${people(waiting)} ${waiting === 1 ? 'hasn’t' : 'haven’t'} been texted.`)}
         {!sending && waiting > 0 && list.automatic && new Date(list.createdAt) >= retriesSince() && ' We’ll try again around noon tomorrow.'}
       </p>
