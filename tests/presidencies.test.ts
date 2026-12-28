@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import webhooks from 'twilio/lib/webhooks/webhooks.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -108,6 +108,9 @@ async function setUp() {
   }
   return { bishop, eq, rs, list }
 }
+
+/** Everything said so far was a week ago, so what's said next isn't confused with it. */
+const aWeekLater = () => db.execute(sql`UPDATE text_messages SET created_at = created_at - interval '7 days'`)
 
 const threads = async (cookie: string) => (await json('GET /api/portal/messages', { cookie })).threads
 const bodies = async (cookie: string, id: number) => {
@@ -262,7 +265,13 @@ describe('a presidency’s texts', () => {
     expect(await threads(elders)).toEqual([])
     expect(await bodies(elders, 1)).toBe(404)
 
+    // The bishop and the elders both just texted, so nobody can tell who this answers.
     await list(elders, [1], 2)
+    await textIn(SAM, 'For one of them')
+    expect(await bodies(elders, 1)).toEqual([expect.stringContaining('/b/')])
+    expect(await bodies(bishop, 1)).toContain('For one of them')
+
+    await aWeekLater()
     await textIn(SAM, 'For the elders')
     expect(await threads(elders)).toMatchObject([{ id: 1, unread: true, last: { body: 'For the elders' } }])
     expect(await bodies(elders, 1)).toEqual([expect.stringContaining('/b/'), 'For the elders'])
@@ -272,8 +281,8 @@ describe('a presidency’s texts', () => {
     await call('POST', '/api/portal/messages/1', { cookie: bishop, body: { body: 'Can you come Sunday?' } })
     await textIn(SAM, 'Private answer')
     expect(await threads(elders)).toMatchObject([{ last: { body: 'For the elders' } }])
-    expect(JSON.stringify(await bodies(elders, 1))).not.toMatch(/Private|Sunday|bishop|Before/)
-    expect(await bodies(bishop, 1)).toHaveLength(7)
+    expect(JSON.stringify(await bodies(elders, 1))).not.toMatch(/Private|Sunday|bishop|Before|one of them/)
+    expect(await bodies(bishop, 1)).toHaveLength(8)
   })
 
   it('show a name and number, but not the member’s other details', async () => {
@@ -290,6 +299,7 @@ describe('a presidency’s texts', () => {
     await call('POST', '/api/portal/messages/1', { cookie: bishop, body: { body: 'Hi' } })
     await textIn(SAM, 'To the bishop')
     expect(await replied()).toBe(false)
+    await aWeekLater()
     await call('POST', '/api/portal/messages/1', { cookie: elders, body: { body: 'Hi again' } })
     await textIn(SAM, 'To the elders')
     expect(await replied()).toBe(true)

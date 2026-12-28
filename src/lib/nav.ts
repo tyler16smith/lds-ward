@@ -1,4 +1,5 @@
 import {
+  BellRing,
   Cake,
   CalendarCheck,
   CalendarClock,
@@ -77,6 +78,7 @@ export type PortalSlug =
   | 'leaders'
   | 'members'
   | 'messages'
+  | 'my-alerts'
   | 'my-calendar'
   | 'outreach'
   | 'password'
@@ -137,6 +139,7 @@ const leaderGroups: { title?: string; items: LeaderItem[] }[] = [
     items: [
       portal('settings', 'Site settings', Settings, 'settings'),
       portal('accounts', 'Portal accounts', KeyRound, 'accounts'),
+      { ...portal('my-alerts', 'Your text alerts', BellRing, 'messages'), texting: true },
       portal('my-calendar', 'Your calendar', CalendarSync, 'appointments'),
       portal('password', 'Your password', Lock),
     ],

@@ -1,7 +1,8 @@
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm'
 import { HTTPException } from 'hono/http-exception'
 import {
   firstText,
+  signedText,
   fromTwilioStatus,
   isBadNumber,
   LATEST_REMINDER,
@@ -157,6 +158,9 @@ const gotOne = and(
   notInArray(textMessages.status, ['failed', 'unknown', 'cancelling', 'cancelled']),
 )
 
+/** When a text went, or will go. */
+const wentAt = sql`COALESCE(${textMessages.sendAt}, ${textMessages.createdAt})`
+
 /** Numbers that have had a text from us, so their next one doesn't need an introduction. */
 export async function textedNumbers(ward: WardId) {
   const rows = await db
@@ -167,17 +171,27 @@ export async function textedNumbers(ward: WardId) {
   return new Set(rows.map((r) => r.mobile))
 }
 
-/** Adds who we are and how to stop, if this is the first text they'd get from us. */
-async function withIntro(ward: WardId, threadId: number, body: string) {
-  const [[before], [site]] = await Promise.all([
+/**
+ * Adds who it's from, and how to stop if it's the first text they'd get from us. In a back-and-forth, only the
+ * first of a leader's answers that day says who it's from, unless another group has texted in between.
+ */
+async function withIntro(ward: WardId, threadId: number, body: string, from: { organization: Organization | null; talking: boolean }) {
+  const [[before], [last], [site]] = await Promise.all([
     db
       .select({ id: textMessages.id })
       .from(textMessages)
       .where(and(eq(textMessages.threadId, threadId), gotOne))
       .limit(1),
+    db
+      .select({ organization: textMessages.organization, recent: sql<boolean>`${wentAt} > now() - interval '1 day'` })
+      .from(textMessages)
+      .where(and(eq(textMessages.threadId, threadId), gotOne, sql`${wentAt} <= now()`))
+      .orderBy(desc(wentAt), desc(textMessages.id))
+      .limit(1),
     db.select({ wardName: settings.wardName }).from(settings).where(eq(settings.id, ward.id)),
   ])
-  return before ? body : firstText(site?.wardName ?? 'Your ward', body)
+  if (before && from.talking && last?.recent && last.organization === from.organization) return body
+  return before ? signedText(from.organization, body) : firstText(site?.wardName ?? 'your ward', from.organization, body)
 }
 
 /**
@@ -189,14 +203,15 @@ export async function sendText({
   ward,
   mobile,
   body,
+  talking = false,
   ...about
-}: { ward: Ward; mobile: string; body: string } & Pick<
+}: { ward: Ward; mobile: string; body: string; /** A leader typing in a conversation. */ talking?: boolean } & Pick<
   typeof textMessages.$inferInsert,
   'kind' | 'authorId' | 'appointmentId' | 'recipientId'
 > & { organization: Organization | null }) {
   if (!canText(ward, mobile) || (await isOptedOut(ward, mobile))) return null
   const threadId = await openThread(ward, mobile)
-  const text = await withIntro(ward, threadId, body)
+  const text = await withIntro(ward, threadId, body, { organization: about.organization, talking })
   // Saved first, so a text that goes out always shows in the conversation.
   const [row] = await db
     .insert(textMessages)
@@ -258,12 +273,13 @@ const wardAddress = async (ward: WardId) =>
 /** Hands an appointment's reminders to Twilio, leaving out any it already has. Safe to run again. */
 export async function scheduleReminders(id: number) {
   const [row] = await db
-    .select({ appointment: appointments, ward: wardColumns })
+    .select({ appointment: appointments, organization: leaders.organization, ward: wardColumns })
     .from(appointments)
     .innerJoin(wards, eq(wards.id, appointments.wardId))
+    .leftJoin(leaders, eq(leaders.id, appointments.leaderId))
     .where(eq(appointments.id, id))
   if (!row) return 0
-  const { appointment, ward } = row
+  const { appointment, organization, ward } = row
   const { startsAt, status, textsOk, phone } = appointment
   const mobile = toMobile(phone)
   if (!startsAt || status !== 'booked' || !textsOk || !mobile || !canText(ward, mobile)) return 0
@@ -284,6 +300,7 @@ export async function scheduleReminders(id: number) {
       ward,
       threadId,
       reminderText(reminder, { leaderName: appointment.leaderName, startsAt, address, changeLink: changeLink(ward, appointment) }),
+      { organization, talking: false },
     )
     // Only if the appointment is still at this time. Someone may have moved it a moment ago,
     // and the index on reminders stops two of the same.

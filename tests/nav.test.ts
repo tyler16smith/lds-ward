@@ -45,12 +45,13 @@ it('leaders only see what their role may open', () => {
     'Home evening',
     'Birthdays',
     'Name That Face',
+    'Your text alerts',
     'Your calendar',
     'Your password',
   ])
   expect(labels('clerk')).not.toContain('Portal accounts')
   for (const role of ['elders_quorum', 'relief_society'] as const) {
-    expect(labels(role)).toEqual(['Messages', 'Text a list', 'Appointments', 'Schedules', 'Your calendar', 'Your password'])
+    expect(labels(role)).toEqual(['Messages', 'Text a list', 'Appointments', 'Schedules', 'Your text alerts', 'Your calendar', 'Your password'])
   }
   // A ward without a number has nothing to do on the texting pages.
   expect(labels('elders_quorum', false)).toEqual(['Appointments', 'Schedules', 'Your calendar', 'Your password'])

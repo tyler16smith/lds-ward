@@ -217,6 +217,8 @@ const others: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'POST /api/portal/my-calendar/feed': () => undefined,
   'DELETE /api/portal/my-calendar/feed': () => undefined,
   'POST /api/portal/messages/read': () => undefined,
+  'PUT /api/portal/my-alerts': () => ({ phone: '801-555-0177', agreed: true, backup: true }),
+  'DELETE /api/portal/my-alerts': () => undefined,
   'POST /api/portal/outreach': (id) => ({ requestKey: '7d1c2f0e-3b8a-4c55-9a51-2f4f1f0f7a11', audience: 'All', body: 'Hi', typeId: id, memberIds: [id] }),
   'POST /api/portal/outreach/test': (id) => ({ body: 'Hi', typeId: null, memberId: id }),
   'POST /api/portal/appointment-types': (id) => ({ ...type, leaderIds: [id] }),
@@ -325,7 +327,9 @@ describe('a ward', () => {
       }
       // Most show something of their own, so this isn't passing because they're all empty.
       const quiet = reads.map(({ key }) => key).filter((key) => !seen.includes(key))
-      expect(quiet).toEqual(ward === 1 ? ['GET /api/site'] : [])
+      // Someone's alerts are only about themselves.
+      const own = ['GET /api/portal/my-alerts']
+      expect(quiet).toEqual(ward === 1 ? ['GET /api/site', ...own] : own)
     }
   })
 

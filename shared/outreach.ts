@@ -1,4 +1,4 @@
-import { firstText, NO_TEXT_REASONS, ORGANIZATION_LABELS, type Gender, type NoTextReason, type Organization } from './texting.ts'
+import { firstText, NO_TEXT_REASONS, signedText, ORGANIZATION_LABELS, type Gender, type NoTextReason, type Organization } from './texting.ts'
 import { addDays, addMonths, wardTime, weekday } from './time.ts'
 
 /** Texting a list: who is on it, what each person's text says, and when it may go. */
@@ -183,10 +183,10 @@ export const fillIn = (body: string, { name, link }: { name: string; link: strin
     return which === FIRST_NAME ? firstName(name) : which === BOOKING_LINK ? link : blank
   })
 
-/** What one person's phone will show, including the words added to a first text. */
-export const previewFor = (body: string, person: Pick<Person, 'name' | 'textedBefore'>, about: { wardName: string; link: string }) => {
+/** What one person's phone will show, including who it's from and the words added to a first text. */
+export const previewFor = (body: string, person: Pick<Person, 'name' | 'textedBefore'>, about: { wardName: string; organization: Organization | null; link: string }) => {
   const filled = fillIn(body, { name: person.name, link: about.link })
-  return person.textedBefore ? filled : firstText(about.wardName, filled)
+  return person.textedBefore ? signedText(about.organization, filled) : firstText(about.wardName, about.organization, filled)
 }
 
 // The characters phones can send 160 at a time. Any other character drops that to 70.

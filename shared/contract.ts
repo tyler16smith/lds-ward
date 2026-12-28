@@ -295,6 +295,22 @@ export type Api = Contract<{
   'POST /api/portal/my-calendar/feed': { res: { url: string } }
   'DELETE /api/portal/my-calendar/feed': { res: Ok }
 
+  // The signed-in person's own alerts, texted to them when someone replies.
+  'GET /api/portal/my-alerts': {
+    res: {
+      mode: TextingMode
+      mobile: string | null
+      on: boolean
+      /** They replied STOP, so nothing reaches them until they text START. */
+      stopped: boolean
+      backup: boolean
+      /** Who gets their group's unclaimed alerts now, if it's someone else. */
+      otherBackup: string | null
+    }
+  }
+  'PUT /api/portal/my-alerts': { body: Input<typeof inputs.alertsInput>; res: Ok }
+  'DELETE /api/portal/my-alerts': { res: Ok }
+
   'GET /api/portal/messages': { res: { mode: TextingMode; threads: TextThread[] } }
   'POST /api/portal/messages/read': { res: Ok }
   'GET /api/portal/messages/:id': {

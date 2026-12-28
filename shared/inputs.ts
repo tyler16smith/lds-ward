@@ -291,6 +291,13 @@ export const repeatInput = z
 
 export const readInput = z.object({ lastMessageId: id('The last message') })
 
+/** Where to text a leader when someone replies. */
+export const alertsInput = z.object({
+  phone: required('Your mobile number', 40).refine((phone) => toMobile(phone) !== null, 'Enter a US mobile number, like 801-555-0123.'),
+  agreed: z.literal(true, { error: 'Check the box to agree to texts.' }),
+  backup: z.boolean(),
+})
+
 /** Null takes the member off, for a conversation tied to the wrong person. */
 export const linkInput = z.object({ memberId: id('A member').nullable() })
 

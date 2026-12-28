@@ -135,7 +135,7 @@ Elders Quorum and Relief Society presidencies can run their own schedules, lists
 2. Gives them an account under **Portal accounts** with the presidency's role, and chooses which leader they are.
 3. Adds an appointment type for that presidency under **Schedules**, like "Elders Quorum ministering interview," once the leaders take appointments. One type can't mix a presidency with other leaders.
 
-They can text only members whose organization is set under **Members**. The ward has one number, so a reply goes to whoever texted that person last.
+They can text only members whose organization is set under **Members**. The ward has one number, so each text starts with the group it's from, like "Relief Society:". The first one also asks them to save the number under the ward's name. A reply goes to whoever texted that person last. If two groups texted them in the last 3 days, we can't tell which one they're answering, so only the bishopric and secretaries see the reply.
 
 ## Signing in with Google
 
@@ -167,6 +167,7 @@ Without these, **Connect** adds a test account locally, and the real site offers
 - People who agree to texts get a confirmation, reminders a day and an hour before, and a text if the appointment moves or is cancelled. Leaders have to tell everyone else themselves.
 - **Text a list** sends 20 at a time while the page is open. Closing it stops the list, and **Continue** picks up where it left off without texting anyone twice.
 - Texts are deleted after 12 months, and notes to a leader 90 days after the appointment.
+- Leaders can turn on **Your text alerts** to get a text when someone replies. It goes to whoever wrote the text, or whoever the appointment is with, and says who replied but not what they said. One person in each group can also take the alerts that belong to nobody else. Short answers like "thanks" don't send one.
 - The site doesn't send email.
 - Come Follow Me links to the Church site. Lesson text isn't republished.
 

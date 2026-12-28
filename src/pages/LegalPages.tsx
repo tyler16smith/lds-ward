@@ -81,6 +81,10 @@ export function PrivacyPage() {
           is never sold or shared for marketing.
         </p>
         <p>
+          Leaders can choose to get a text when someone replies. It says who replied, and not what they said. We save
+          their number for that until they turn it off.
+        </p>
+        <p>
           A booking link we text you is yours alone. Anyone you pass it to can see your first name and what the
           appointment is for, and could book it for you. It stops working after 60 days.
         </p>

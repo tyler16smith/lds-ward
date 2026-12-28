@@ -317,7 +317,7 @@ function Compose({
   const type = linked ? types.find((t) => String(t.id) === typeId) : undefined
   const link = linkStart + 'x'.repeat(tokenLength)
   const example = chosen[0]
-  const sizes = chosen.map((p) => measure(previewFor(body, p, { wardName, link })))
+  const sizes = chosen.map((p) => measure(previewFor(body, p, { wardName, organization: presidency, link })))
   const billed = sizes.reduce((total, s) => total + s.texts, 0)
   const written = measure(fillIn(body, { name: 'Sam', link }))
   const plain = plainPunctuation(body)
@@ -539,14 +539,14 @@ function Compose({
           <div>
             <h3 className="text-lg">{example ? `What ${example.name} will see` : 'What they’ll see'}</h3>
             <p className="mt-2 max-w-md rounded-card rounded-bl-md bg-subtle px-4 py-2.5 wrap-anywhere whitespace-pre-line">
-              {previewFor(body.trim(), example ?? { name: 'Sam', textedBefore: false }, { wardName, link })}
+              {previewFor(body.trim(), example ?? { name: 'Sam', textedBefore: false }, { wardName, organization: presidency, link })}
             </p>
             {example && (
               <p className="mt-2 text-sm text-muted">
                 {sizes[0].length} characters, sent as {sizes[0].texts === 1 ? '1 text' : `${sizes[0].texts} texts`}.
                 {chosen.length > 1 && ` About ${billed} texts for everyone.`}
                 {linked && ' Everyone’s link is their own.'}
-                {chosen.some((p) => !p.textedBefore) && ' A first text also says who we are and how to stop.'}
+                {chosen.some((p) => !p.textedBefore) && ' A first text also asks them to save the number and says how to stop.'}
               </p>
             )}
           </div>

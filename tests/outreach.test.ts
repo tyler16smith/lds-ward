@@ -125,12 +125,12 @@ describe('sending a list', () => {
     const tokens = (await recipients()).map((r) => r.token)
     expect(new Set(tokens).size).toBe(3)
     expect(sent.find((s) => s.To === people[0].mobile)!.Body).toBe(
-      `Test Ward: Hi Person1, book here: ${SITE}/${FIRST_WARD}/b/${tokens[0]}\n\nPlease don't text private details. Reply STOP to opt out.`,
+      `Bishopric: Hi Person1, book here: ${SITE}/${FIRST_WARD}/b/${tokens[0]}\n\nPlease save this number as Test Ward, and don't text private details. Reply STOP to opt out.`,
     )
-    // Their second text doesn't need the introduction.
+    // Their second text says who it's from, and doesn't need the rest of the introduction.
     const again = await saved([people[0].id], { body: 'Hello again', typeId: null })
     await batch(again)
-    expect(sent.at(-1)!.Body).toBe('Hello again')
+    expect(sent.at(-1)!.Body).toBe('Bishopric: Hello again')
   })
 
   it('goes out 20 at a time, and two open tabs text nobody twice', async () => {

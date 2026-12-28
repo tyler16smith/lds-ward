@@ -151,9 +151,15 @@ export function whyNotSent(code: number | null) {
 /** The longest message a leader can type. Leaves room for the words added to a first text. */
 export const MAX_TEXT = 1200
 
-/** Added to the first text anyone gets, so they know who it is and how to stop. */
-export const firstText = (wardName: string, body: string) =>
-  `${wardName}: ${body}\n\nPlease don't text private details. Reply STOP to opt out.`
+/** Every group shares one number, so a text starts with who it's from, like "Relief Society: ". The first one names the ward. */
+export const signedText = (organization: Organization | null, body: string) =>
+  `${organization ? ORGANIZATION_LABELS[organization] : 'Bishopric'}: ${body}`
+
+const saveNumber = (wardName: string) => `Please save this number as ${wardName}`
+
+/** The first text anyone gets also says which ward this is and how to stop. */
+export const firstText = (wardName: string, organization: Organization | null, body: string) =>
+  `${signedText(organization, body)}\n\n${saveNumber(wardName)}, and don't text private details. Reply STOP to opt out.`
 
 // Twilio's own list. Used only if Advanced Opt-Out is off and it doesn't say which one was sent.
 const STOP_WORDS = ['STOP', 'UNSUBSCRIBE', 'END', 'QUIT', 'STOPALL', 'REVOKE', 'OPTOUT', 'CANCEL']
@@ -165,6 +171,46 @@ export function optOutIn(body: string, twilioSays?: string): 'STOP' | 'START' | 
   if (STOP_WORDS.includes(word)) return 'STOP'
   return word === 'START' || word === 'UNSTOP' ? 'START' : null
 }
+
+// Praise and thanks. Not a sad face or a thumbs down, which a leader would want to see.
+const HAPPY = new RegExp('👍|👌|🙏|❤|🧡|💛|💚|💙|💜|🖤|🤍|😊|🙂|😀|😁|😃|😄|🥰|😍|🎉|👏|🙌|✅|💯|🤙|🫡', 'gu')
+const THANKS = [
+  'thanks', 'thank you', 'thanks so much', 'thank you so much', 'many thanks', 'thx', 'ty', 'tysm',
+  'got it', 'ok', 'okay', 'k', 'kk', 'done', 'noted', 'will do', 'sounds good', 'sounds great',
+  'cool', 'great', 'awesome', 'perfect', 'you too', 'no problem', 'np', 'youre welcome',
+].join('|')
+const QUICK_WORDS = new RegExp(`^(${THANKS})( (${THANKS}|bishop|president|brother|sister))*$`)
+/** What iPhones send to other phones for a tapback, like: Liked “See you Sunday”. */
+const TAPBACK = /^((liked|loved|laughed at|emphasized) ["“]|(reacted )?[^\w\s]+ to ["“])/iu
+
+/**
+ * Whether a reply needs no answer, like "thanks" or a thumbs up, so no leader is alerted. `answering` is our
+ * text before it: if that asked something, a thumbs up is the answer. "Yes" and "no" always count as answers.
+ */
+export function isQuickAnswer(body: string, answering: string | null) {
+  if (answering?.replace(/https?:\/\/\S+/g, '').includes('?')) return false
+  const text = body.trim()
+  const tapback = TAPBACK.exec(text)?.[0]
+  const said = (tapback ? tapback.replace(/^reacted /i, '').replace(/ to ["“]$/, '') : text)
+    // Skin tones, and the marks that make a symbol an emoji.
+    .replace(/[\u{1F3FB}-\u{1F3FF}]|\u{FE0F}|\u{200D}/gu, '')
+  if (tapback && /^\w/.test(said)) return true
+  const words = said.replace(HAPPY, ' ').replace(/['’]/g, '').replace(/[.,!\s]+/g, ' ').trim().toLowerCase()
+  return words === '' ? said !== '' : QUICK_WORDS.test(words)
+}
+
+/** What leaders agree to when they turn on alerts. */
+export const ALERT_CONSENT =
+  'Text me when someone replies to my texts. Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help.'
+
+/** Texts to leaders. They never quote a reply, because phones show texts on their lock screens. */
+export const alertsOnText = (wardName: string) =>
+  `Reply alerts are on. We'll text you when someone replies. ${saveNumber(wardName)}. Reply STOP to opt out.`
+export const alertText = (who: string, toThem: boolean, link: string) =>
+  `${who} ${toThem ? 'replied to your text' : 'texted the ward'}. Read and answer: ${link}`
+export const moreAlertsText = (link: string) => `More people texted back. Read and answer: ${link}`
+export const wrongWayText = (link: string) =>
+  `Your answer didn't go to anyone, because this number only sends you alerts. Answer here: ${link}`
 
 /** "+18015550123" becomes "(801) 555-0123". Anything else is shown as it is. */
 export function formatMobile(mobile: string) {

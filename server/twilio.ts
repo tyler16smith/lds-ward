@@ -97,7 +97,7 @@ async function request(path: string, form?: Record<string, string>): Promise<Twi
 }
 
 /** Hands a text to Twilio, to send now or at `sendAt`. */
-export function createText({ id, to, body, sendAt }: { id: number; to: string; body: string; sendAt: Date | null }) {
+export function createText({ id, to, body, sendAt }: { /** Left out for an alert to a leader, which isn't in a conversation. */ id?: number; to: string; body: string; sendAt: Date | null }) {
   const site = appUrl()
   return request('Messages.json', {
     To: to,
@@ -105,7 +105,7 @@ export function createText({ id, to, body, sendAt }: { id: number; to: string; b
     MessagingServiceSid: keys()?.service ?? '',
     // Our own id comes back with each update, in case one arrives before we've saved Twilio's.
     // Twilio refuses an address it can't reach, like localhost.
-    ...(site?.startsWith('https://') ? { StatusCallback: statusUrl(id)! } : {}),
+    ...(id !== undefined && site?.startsWith('https://') ? { StatusCallback: statusUrl(id)! } : {}),
     ...(sendAt ? { ScheduleType: 'fixed', SendAt: sendAt.toISOString().replace(/\.\d+Z$/, 'Z') } : {}),
   })
 }

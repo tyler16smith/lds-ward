@@ -123,11 +123,11 @@ describe('booking with texts', () => {
     const when = sayWhen(at('13:00'))
     expect(confirmation).toMatchObject({ To: SAM, MessagingServiceSid: 'MG1', StatusCallback: `${SITE}/api/twilio/status?text=2` })
     expect(confirmation.Body).toBe(
-      `Test Ward: You're set with Bishop Lee, ${when}, Somewhere. Change it: ${SITE}/${FIRST_WARD}/appt/change#${manageToken}` +
-        `\n\nPlease don't text private details. Reply STOP to opt out.`,
+      `Bishopric: You're set with Bishop Lee, ${when}, Somewhere. Change it: ${SITE}/${FIRST_WARD}/appt/change#${manageToken}` +
+        `\n\nPlease save this number as Test Ward, and don't text private details. Reply STOP to opt out.`,
     )
     expect(day).toMatchObject({ ScheduleType: 'fixed', SendAt: hoursBefore(at('13:00'), 24) })
-    expect(hour).toMatchObject({ SendAt: hoursBefore(at('13:00'), 1), Body: 'Reminder: your appointment with Bishop Lee is at 1:00 PM.' })
+    expect(hour).toMatchObject({ SendAt: hoursBefore(at('13:00'), 1), Body: 'Bishopric: Reminder: your appointment with Bishop Lee is at 1:00 PM.' })
     for (const { Body } of [confirmation, day, hour]) {
       expect(Body).not.toMatch(/Temple|Private note/)
       // One unusual character more than doubles what a text costs.
@@ -178,7 +178,7 @@ describe('booking with texts', () => {
 
     expect((await call('DELETE', link)).status).toBe(200)
     expect(twilio.live()).toEqual([])
-    expect(twilio.now().at(-1)!.form.Body).toBe(`Your appointment on ${sayWhen(at('13:00'))} is cancelled. Book again: ${SITE}/${FIRST_WARD}/appt`)
+    expect(twilio.now().at(-1)!.form.Body).toBe(`Bishopric: Your appointment on ${sayWhen(at('13:00'))} is cancelled. Book again: ${SITE}/${FIRST_WARD}/appt`)
   })
 
   it('stops texting a number that has had too many, without failing the booking', async () => {
@@ -469,7 +469,7 @@ describe('the inbox', () => {
     expect((await reply('See you then.')).status).toBe(200)
     expect((await reply('   ')).status).toBe(400)
     expect(twilio.sent.map((s) => s.form.Body)).toEqual([
-      'Test Ward: Yes, at 2.\n\nPlease don\'t text private details. Reply STOP to opt out.',
+      'Bishopric: Yes, at 2.\n\nPlease save this number as Test Ward, and don\'t text private details. Reply STOP to opt out.',
       'See you then.',
     ])
     const res = await call('GET', '/api/portal/messages/1', { cookie })

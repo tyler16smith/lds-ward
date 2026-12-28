@@ -17,7 +17,7 @@ import {
   type SkipReason,
 } from '../../shared/outreach.ts'
 import { DAYS_AHEAD, openTimes, type LeaderSchedule } from '../../shared/schedule.ts'
-import { firstText, organizationFor, remindersFor, type Gender, type NoTextReason, type Reminder } from '../../shared/texting.ts'
+import { firstText, organizationFor, remindersFor, signedText, type Gender, type NoTextReason, type Reminder } from '../../shared/texting.ts'
 import { addDays, wardInstant, wardToday } from '../../shared/time.ts'
 import { ApiError } from './apiError.ts'
 import type { Request } from './apiTypes.ts'
@@ -170,7 +170,8 @@ export function createDemoWard({ origin }: { origin: string }): DemoWard {
   const textsOf = (memberId: number) => texts.get(memberId) ?? []
   function addText(memberId: number, body: string, fromWard = true) {
     const before = textsOf(memberId)
-    const text = fromWard && !before.some((t) => t.fromWard) ? firstText(DEMO_WARD.name, body) : body
+    const signed = before.some((t) => t.fromWard) ? signedText(null, body) : firstText(DEMO_WARD.name, null, body)
+    const text = fromWard ? signed : body
     texts.set(memberId, [...before, { id: nextId(), fromWard, body: text, at: now() }])
     changed()
   }

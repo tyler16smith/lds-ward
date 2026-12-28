@@ -418,6 +418,14 @@ export const portalUsers = pgTable('portal_users', {
   mustChangePassword: boolean('must_change_password').notNull().default(false),
   // The leader this person is, so their own appointments can go on their calendar.
   leaderId: integer('leader_id').references(() => leaders.id, { onDelete: 'set null' }),
+  // Where to text them when someone replies (server/alerts.ts), and when they agreed. No date means alerts are off.
+  alertMobile: text('alert_mobile'),
+  alertsOkAt: timestamp('alerts_ok_at', { withTimezone: true }),
+  // Gets the alerts that belong to nobody else in their group.
+  alertBackup: boolean('alert_backup').notNull().default(false),
+  // When their newest alert went, or will go if it's still to come, and Twilio's id for one still to come.
+  alertedAt: timestamp('alerted_at', { withTimezone: true }),
+  alertSid: text('alert_sid'),
 }, (table) => [uniqueIndex('portal_users_ward').on(table.wardId, table.id)])
 
 /** A leader's own Google Calendar. Their appointments go out to it, and the times they're busy come back. */
@@ -628,6 +636,8 @@ export const textReads = pgTable(
       .references(() => textThreads.id, { onDelete: 'cascade' }),
     // The newest message they had seen. Not a time, so a text that arrives as they read still counts as new.
     lastMessageId: integer('last_message_id').notNull(),
+    // The newest message we alerted them about. Past last_message_id, they haven't opened it, so they aren't told again.
+    alertedMessageId: integer('alerted_message_id'),
   },
   (table) => [primaryKey({ columns: [table.userId, table.threadId] })],
 )

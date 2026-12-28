@@ -1,6 +1,6 @@
 import { and, desc, eq, isNotNull, isNull, lte, max, ne, notInArray, or, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { linkInput, readInput, replyInput } from '../../shared/inputs.ts'
+import { alertsInput, linkInput, readInput, replyInput } from '../../shared/inputs.ts'
 import { presidencyOf } from '../../shared/permissions.ts'
 import { sameName } from '../../shared/outreach.ts'
 import { NO_TEXT_REASONS, whyNoReply } from '../../shared/texting.ts'
@@ -9,6 +9,7 @@ import { db } from '../db.ts'
 import { conflict, notFound, only, unavailable } from '../http.ts'
 import type { Presidency } from '../presidency.ts'
 import { leaderRoute } from '../route.ts'
+import { myAlerts, saveAlerts, settleAlerts, turnOffAlerts } from '../alerts.ts'
 import { heGroupMembers, members, portalUsers, textMessages, textOptOuts, textReads, textThreads } from '../schema.ts'
 import { sendText } from '../texting.ts'
 import { listMedia, readMedia, textingMode, whyNotInTest } from '../twilio.ts'
@@ -124,6 +125,18 @@ const newestIn = (ward: Ward, presidency: Presidency) =>
     .groupBy(textMessages.threadId)
 
 export function registerMessageRoutes(app: Hono) {
+  leaderRoute(app, 'GET /api/portal/my-alerts', 'messages', {}, ({ user, ward }) => myAlerts(ward, user))
+
+  leaderRoute(app, 'PUT /api/portal/my-alerts', 'messages', { input: alertsInput }, async ({ body, user, ward }) => {
+    await saveAlerts(ward, user, body)
+    return ok
+  })
+
+  leaderRoute(app, 'DELETE /api/portal/my-alerts', 'messages', {}, async ({ user, ward }) => {
+    await turnOffAlerts(ward, user.id)
+    return ok
+  })
+
   leaderRoute(app, 'GET /api/portal/messages', 'messages', {}, async ({ user, ward }) => {
     const presidency = presidencyOf(user.role)
     const [threads, last, newest, reads] = await Promise.all([
@@ -177,6 +190,7 @@ export function registerMessageRoutes(app: Hono) {
       id ? [{ userId: user.id, threadId, lastMessageId: id }] : [],
     )
     if (rows.length > 0) await markRead(rows)
+    await settleAlerts(ward, user.id)
     return ok
   })
 
@@ -218,6 +232,7 @@ export function registerMessageRoutes(app: Hono) {
       mobile: thread.mobile,
       body: body.body,
       kind: 'person',
+      talking: true,
       authorId: user.id,
       organization: presidency,
     })
@@ -228,6 +243,7 @@ export function registerMessageRoutes(app: Hono) {
   leaderRoute(app, 'POST /api/portal/messages/:id/read', 'messages', { input: readInput }, async ({ id, body, user, ward }) => {
     await threadById(ward, id, presidencyOf(user.role))
     await markRead([{ userId: user.id, threadId: id, lastMessageId: body.lastMessageId }])
+    await settleAlerts(ward, user.id)
     return ok
   })
 

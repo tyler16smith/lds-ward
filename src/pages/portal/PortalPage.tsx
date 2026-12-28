@@ -16,6 +16,7 @@ import HeGroups from './HeGroups'
 import Leaders from './Leaders'
 import Members from './Members'
 import Messages from './Messages'
+import MyAlerts from './MyAlerts'
 import MyCalendar from './MyCalendar'
 import Outreach from './Outreach'
 import Password, { PasswordForm } from './Password'
@@ -37,6 +38,7 @@ const screens: Record<PortalSlug, (user: SessionUser) => ReactNode> = {
   leaders: (user) => <Leaders role={user.role} />,
   members: (user) => <Members role={user.role} />,
   messages: (user) => <Messages role={user.role} />,
+  'my-alerts': (user) => <MyAlerts role={user.role} />,
   'my-calendar': (user) => <MyCalendar role={user.role} />,
   outreach: (user) => <Outreach userName={user.name} role={user.role} />,
   password: () => <Password />,

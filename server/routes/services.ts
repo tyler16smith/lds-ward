@@ -3,8 +3,9 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
 import { validateRequest } from 'twilio/lib/webhooks/webhooks.js'
 import { fromTwilioStatus, optOutIn } from '../../shared/texting.ts'
+import { alertLeader, answeredAlert, type Reply } from '../alerts.ts'
 import { dailyJob } from '../daily.ts'
-import { db } from '../db.ts'
+import { db, rowsOf } from '../db.ts'
 import { badRequest, forbidden, unauthorized, unavailable } from '../http.ts'
 import { sendRepeats } from '../repeats.ts'
 import { rawRoute } from '../route.ts'
@@ -47,6 +48,16 @@ function fromVercel(c: Context) {
 // Postgres can't store this character, and nobody types it.
 const clean = (text: string) => text.replaceAll('\0', '')
 
+/** How long after two groups text someone we can't tell which one they're answering. */
+const UNCLEAR_DAYS = 3
+
+/** Our answer to Twilio, with a text to send back if there is one. */
+const twiml = (c: Context, say: string | null = null) => {
+  const safe = say?.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const body = `<?xml version="1.0" encoding="UTF-8"?><Response>${safe ? `<Message>${safe}</Message>` : ''}</Response>`
+  return c.body(body, 200, { 'Content-Type': 'text/xml' })
+}
+
 export function registerServiceRoutes(app: Hono) {
   // Someone texted the ward. Our one number belongs to one ward, so that's who every text is for.
   rawRoute(
@@ -62,29 +73,46 @@ export function registerServiceRoutes(app: Hono) {
       const mobile = clean(From).slice(0, 40)
       const body = clean(Body).slice(0, 5000)
       const pictures = Math.min(Number.parseInt(NumMedia ?? '0', 10) || 0, 20)
+      const asked = optOutIn(body, OptOutType)
+      // A leader answering an alert, as if it came from the member. It isn't theirs to the ward, so it isn't saved.
+      if (!asked && OptOutType !== 'HELP') {
+        const alert = await answeredAlert(ward, mobile, pictures > 0 ? null : body)
+        if (alert) return twiml(c, alert.say)
+      }
       // The ward has one number, so a reply is taken to answer whoever texted them last: a presidency, or the bishopric.
+      // If more than one of them did in the last few days, we can't tell, so only the bishopric sees it.
       // Twilio may send the same text twice. Its id keeps the second one out.
-      await db.execute(sql`
+      const saved = await db.execute(sql`
         WITH thread AS (
           INSERT INTO text_threads (ward_id, mobile, member_id) VALUES (${ward.id}, ${mobile}, ${memberWith(ward, mobile)})
           ON CONFLICT (ward_id, mobile) DO UPDATE SET member_id = COALESCE(text_threads.member_id, excluded.member_id)
           RETURNING id, ward_id
+        ), said AS (
+          SELECT t.id, t.organization, COALESCE(t.send_at, t.created_at) AS at
+          FROM text_messages t JOIN thread ON t.thread_id = thread.id
+          WHERE t.direction = 'out' AND t.status NOT IN ('failed', 'cancelling', 'cancelled')
+            AND (t.send_at IS NULL OR t.send_at <= now())
+        ), last AS (
+          SELECT * FROM said ORDER BY at DESC, id DESC LIMIT 1
+        ), others AS (
+          SELECT EXISTS (
+            SELECT 1 FROM said, last
+            WHERE said.organization IS DISTINCT FROM last.organization AND said.at > now() - make_interval(days => ${UNCLEAR_DAYS}::int)
+          ) AS unclear
         )
         INSERT INTO text_messages (ward_id, thread_id, direction, body, pictures, kind, twilio_sid, status, organization)
-        SELECT ward_id, id, 'in', ${body}::text, ${pictures}::int, 'person', ${MessageSid}::text, 'received', (
-          SELECT last.organization FROM text_messages last
-          WHERE last.thread_id = thread.id AND last.direction = 'out'
-            AND last.status NOT IN ('failed', 'cancelling', 'cancelled')
-            AND (last.send_at IS NULL OR last.send_at <= now())
-          ORDER BY COALESCE(last.send_at, last.created_at) DESC, last.id DESC LIMIT 1
-        ) FROM thread
+        SELECT ward_id, id, 'in', ${body}::text, ${pictures}::int, 'person', ${MessageSid}::text, 'received',
+          CASE WHEN others.unclear THEN NULL ELSE (SELECT organization FROM last) END
+        FROM thread, others
         ON CONFLICT (twilio_sid) DO NOTHING
+        RETURNING id, thread_id AS "threadId", organization, (SELECT id FROM last) AS answering, (SELECT unclear FROM others) AS unclear
       `)
-      const asked = optOutIn(body, OptOutType)
       if (asked === 'STOP') await optOut(ward, mobile)
       if (asked === 'START') await optBackIn(ward, mobile)
       // An empty answer, because a person replies. Twilio itself answers STOP, START and HELP.
-      return c.body('<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 200, { 'Content-Type': 'text/xml' })
+      const [reply] = rowsOf<Reply>(saved)
+      if (reply && !asked && OptOutType !== 'HELP') await alertLeader(ward, mobile, { ...reply, body, pictures })
+      return twiml(c)
     },
   )
 
