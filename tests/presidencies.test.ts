@@ -161,6 +161,7 @@ describe('a presidency’s appointments and schedules', () => {
       ['GET', '/api/portal/messages/:id'],
       ['POST', '/api/portal/messages/:id', { body: 'Hi' }],
       ['POST', '/api/portal/messages/:id/read', { lastMessageId: 1 }],
+      ['GET', '/api/portal/texts/:id/media'],
     ]
     const everything = async () =>
       JSON.stringify([

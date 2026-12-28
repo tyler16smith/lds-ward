@@ -1,16 +1,16 @@
 import { Church, ClipboardList } from 'lucide-react'
-import { useEffect, useState, type ComponentProps } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import EventCard, { EventCardSkeleton } from '../components/EventCard'
-import { ArrowLink, Badge, Card, EmptyState, LinkCard, List, Load, LoadError, Skeleton } from '../components/ui'
+import { ArrowLink, Badge, Card, EmptyState, LinkCard, List, Load, LoadError, MediaButton, Skeleton } from '../components/ui'
 import { upcomingEvents } from '../lib/dates'
 import { usePageTitle } from '../lib/site'
 import { useApi } from '../lib/useApi'
 
 /** Hides itself if the file is missing: the photos aren't in the public repo (see README). */
-function Photo({ alt, ...props }: ComponentProps<'img'> & { alt: string }) {
+function Photo({ src, alt, ...props }: { src: string; alt: string; className: string; fit?: 'cover-top' }) {
   const [missing, setMissing] = useState(false)
-  return missing ? null : <img alt={alt} {...props} onError={() => setMissing(true)} />
+  return missing ? null : <MediaButton items={[{ src, alt }]} {...props} onError={() => setMissing(true)} />
 }
 
 /** The temple in public/temple.webp. */
@@ -82,7 +82,8 @@ export default function HomePage() {
         <Photo
           src="/byu-sign.webp"
           alt="The Brigham Young University sign beside trees and flowers"
-          className="block aspect-[612/336] min-h-full w-full object-cover object-top"
+          fit="cover-top"
+          className="aspect-[612/336] min-h-full w-full -outline-offset-2"
         />
         <div className="self-center p-6 md:p-8">
           <p className="text-gold">{site?.stakeName ?? <Skeleton className="w-36" />} · {site?.city ?? <Skeleton className="w-24" />}</p>
@@ -163,10 +164,7 @@ export default function HomePage() {
         <Photo
           src="/temple.webp"
           alt="Provo City Center Temple at sunset, behind tulips and a statue of a family"
-          width={1080}
-          height={724}
-          loading="lazy"
-          className="block aspect-[1080/543] h-auto w-full rounded-card object-cover"
+          className="aspect-[1080/543] w-full rounded-card"
         />
       )}
     </main>

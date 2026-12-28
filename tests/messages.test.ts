@@ -296,6 +296,71 @@ describe('texts from people', () => {
     expect(twilio.sent).toEqual([])
   })
 
+  describe('with pictures', () => {
+    const file = (letter: string) => `ME${letter.repeat(32)}`
+    const list = '/api/portal/texts/1/media'
+    const open = (id: string, headers: Record<string, string>) =>
+      app.request(`/api/wards/${FIRST_WARD}${list.slice(4)}/file?file=${encodeURIComponent(id)}`, { headers })
+
+    it('get them from Twilio when a leader looks, and never pass on something that could run', async () => {
+      const { cookie } = await leader('bishopric')
+      await textIn('Look', { MessageSid: 'MM1', NumMedia: '3' })
+      const asked: { url: string; headers: Record<string, string> }[] = []
+      const files: Record<string, [string, string]> = {
+        [file('a')]: ['image/jpeg', 'jpeg'],
+        [file('b')]: ['video/mp4', 'mp4'],
+        [file('c')]: ['image/svg+xml', '<svg onload="alert(1)"/>'],
+      }
+      vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string> }) => {
+        asked.push({ url, headers: init.headers })
+        if (url.endsWith('/Messages/MM1/Media.json')) {
+          return answer({ media_list: Object.entries(files).map(([sid, [content_type]]) => ({ sid, content_type })) })
+        }
+        const [type, body] = files[url.split('/Messages/MM1/Media/')[1]]
+        const part = init.headers.Range ? { status: 206, headers: { 'Content-Type': type, 'Content-Range': 'bytes 0-1/3' } } : { headers: { 'Content-Type': type } }
+        return new Response(body, part)
+      })
+
+      expect(await (await call('GET', list, { cookie })).json()).toEqual([
+        { file: file('a'), kind: 'image' },
+        { file: file('b'), kind: 'video' },
+        { file: file('c'), kind: 'other' },
+      ])
+      const picture = await open(file('a'), { Cookie: cookie })
+      expect([picture.status, await picture.text()]).toEqual([200, 'jpeg'])
+      expect(Object.fromEntries(picture.headers)).toMatchObject({
+        'content-type': 'image/jpeg',
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'private, max-age=3600',
+      })
+      const video = await open(file('b'), { Cookie: cookie, Range: 'bytes=0-1' })
+      expect([video.status, video.headers.get('content-range')]).toEqual([206, 'bytes 0-1/3'])
+      expect(asked.at(-1)!.headers.Range).toBe('bytes=0-1')
+      expect((await open(file('c'), { Cookie: cookie })).status).toBe(404)
+
+      // Nobody else, and nothing but a file, whatever the address says.
+      const before = asked.length
+      expect((await open(file('a'), {})).status).toBe(401)
+      const { cookie: clerk } = await leader('activities')
+      expect((await open(file('a'), { Cookie: clerk })).status).toBe(403)
+      for (const id of ['', '../../Messages.json', `${file('a')}/../x`]) expect((await open(id, { Cookie: cookie })).status, id).toBe(404)
+      expect(asked).toHaveLength(before)
+    })
+
+    it('say so when Twilio can’t be reached, and ask nothing about a text without any', async () => {
+      const { cookie } = await leader('bishopric')
+      await textIn('Look', { NumMedia: '1' })
+      await textIn('Just words')
+      const down = vi.fn(async () => Promise.reject(new Error('down')))
+      vi.stubGlobal('fetch', down)
+      expect((await call('GET', list, { cookie })).status).toBe(503)
+      expect((await open(file('a'), { Cookie: cookie })).status).toBe(404)
+      const before = down.mock.calls.length
+      expect(await (await call('GET', '/api/portal/texts/2/media', { cookie })).json()).toEqual([])
+      expect(down.mock.calls).toHaveLength(before)
+    })
+  })
+
   it('STOP ends every text to that number, even for a new member record, until START', async () => {
     const { book } = await bookable()
     const { cookie } = await leader('bishopric')

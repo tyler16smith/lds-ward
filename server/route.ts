@@ -110,7 +110,9 @@ export function leaderRoute<K extends ApiKey, S extends z.ZodType<unknown, Body<
       if (!can(user.role, access)) throw forbidden('Your account doesn’t have access to this.')
     }
     const args = await argsFor(c, options.input as S)
-    return c.json((await handler(Object.assign(args, { user, ward }))) as object)
+    const answer = await handler(Object.assign(args, { user, ward }))
+    // A file, like a picture someone texted, goes out as it is.
+    return answer instanceof Response ? answer : c.json(answer as object)
   }
   // Changing your own password is about the account, wherever you are on the site.
   if (isSitePath(path)) app.on(method, path, (c) => handle(c))

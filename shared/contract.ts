@@ -84,6 +84,9 @@ export type TextMessage = Pick<
   'id' | 'direction' | 'body' | 'pictures' | 'kind' | 'status' | 'errorCode' | 'sendAt' | 'createdAt'
 > & { authorName: string | null }
 
+/** A picture or video someone texted. "other" is anything a browser can't show, like a contact card. */
+export type TextMedia = { file: string; kind: 'image' | 'video' | 'other' }
+
 /** A list someone texted, and how it's going. */
 export type OutreachSummary = Pick<Row<typeof tables.outreach>, 'id' | 'body' | 'typeId' | 'audience' | 'createdAt'> & {
   typeName: string | null
@@ -287,6 +290,10 @@ export type Api = Contract<{
   }
   'POST /api/portal/messages/:id': { body: Input<typeof inputs.replyInput>; res: Ok }
   'POST /api/portal/messages/:id/read': { body: Input<typeof inputs.readInput>; res: Ok }
+  /** What came with one text. The :id is the text's, not the conversation's. */
+  'GET /api/portal/texts/:id/media': { res: TextMedia[] }
+  /** The picture or video itself, for the page to show. mediaUrl() makes the address. */
+  'GET /api/portal/texts/:id/media/file': { query: { file: string }; res: globalThis.Response }
   'PUT /api/portal/messages/:id/member': { body: Input<typeof inputs.linkInput>; res: Ok }
 
   'GET /api/portal/outreach': {

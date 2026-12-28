@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { can, presidencyOf, type Role } from '../../../shared/permissions.ts'
 import { formatMobile, MAX_TEXT, ORGANIZATION_LABELS, whyNotSent, type NoTextReason, type TextingMode } from '../../../shared/texting.ts'
-import { ActionButton, Button, Composer, FullPage, Load, LoadError, SidePanel, Skeleton, SkeletonBox } from '../../components/ui'
+import { ActionButton, Button, Composer, FullPage, Load, LoadError, MediaButton, SidePanel, Skeleton, SkeletonBox } from '../../components/ui'
 import { SearchMenu } from '../../components/ui/dropdowns'
-import { api, type Response } from '../../lib/api'
+import { api, mediaUrl, type Response } from '../../lib/api'
 import { formatInstant, formatShort } from '../../lib/dates'
 import { useApi, type ApiResult } from '../../lib/useApi'
 import { useLive } from '../../lib/useLive'
@@ -201,11 +201,58 @@ function statusLine({ status, errorCode, sendAt }: Message) {
   }
 }
 
+const mediaClass = 'size-40 rounded-card sm:size-48'
+
+/** The pictures and videos that came with a text. Twilio keeps them, so they load on their own. */
+function Attachments({ id, count, from }: { id: number; count: number; from: string }) {
+  const request = useApi('GET /api/portal/texts/:id/media', { id })
+  if (request.error) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
+        <p className="italic">{pictureNote(count)}, but we can’t show {count === 1 ? 'it' : 'them'} right now.</p>
+        <Button variant="ghost" onClick={request.reload}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+  // The boxes are the same size as the pictures, so the conversation doesn't jump when they arrive.
+  if (!request.data) {
+    return (
+      <div className="flex flex-wrap gap-2">
+        {Array.from({ length: count }, (_, i) => (
+          <SkeletonBox key={i} className={mediaClass} />
+        ))}
+      </div>
+    )
+  }
+  const shown = request.data.flatMap(({ file, kind }) =>
+    kind === 'other' ? [] : [{ kind, src: mediaUrl(id, file), alt: `${kind === 'video' ? 'Video' : 'Picture'} from ${from}` }],
+  )
+  const others = Math.max(count, request.data.length) - shown.length
+  return (
+    <>
+      {shown.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {shown.map((item, i) => (
+            <MediaButton key={item.src} items={shown} index={i} className={mediaClass} />
+          ))}
+        </div>
+      )}
+      {others > 0 && (
+        <p className="text-sm text-muted italic">
+          {others === 1 ? 'Sent a file we can’t show here' : `Sent ${others} files we can’t show here`}
+        </p>
+      )}
+    </>
+  )
+}
+
 const sentAt = (message: Message) => message.sendAt ?? message.createdAt
 const PAUSE = 15 * 60 * 1000
 
 /** One text or appointment line, with the time above it after a pause and the sender's name when it changes. */
-function Item({ message, before }: { message: Message; before?: Message }) {
+function Item({ message, before, from }: { message: Message; before?: Message; from: string }) {
   const { direction, body, pictures, status } = message
   const waiting = status === 'scheduled'
   const paused = !before || new Date(sentAt(message)).getTime() - new Date(sentAt(before)).getTime() > PAUSE
@@ -239,12 +286,14 @@ function Item({ message, before }: { message: Message; before?: Message }) {
     <li className="flex flex-col gap-1">
       {time}
       {named && <p className="self-end px-1 text-sm text-muted">{sender(message)}</p>}
-      <div
-        className={`max-w-[85%] rounded-card px-4 py-2.5 wrap-anywhere whitespace-pre-line sm:max-w-[75%] ${look} ${ours ? 'self-end rounded-br-md' : 'self-start rounded-bl-md'}`}
-      >
-        {body}
-        {pictures > 0 && <p className="italic">{pictureNote(pictures)}</p>}
-      </div>
+      {pictures > 0 && <Attachments id={message.id} count={pictures} from={from} />}
+      {body && (
+        <div
+          className={`max-w-[85%] rounded-card px-4 py-2.5 wrap-anywhere whitespace-pre-line sm:max-w-[75%] ${look} ${ours ? 'self-end rounded-br-md' : 'self-start rounded-bl-md'}`}
+        >
+          {body}
+        </div>
+      )}
       {ours && (
         <p className={`max-w-[85%] self-end px-1 text-right text-sm ${problem ? 'text-danger' : 'text-muted'}`}>
           {statusLine(message)}
@@ -408,7 +457,7 @@ function Conversation({
       >
         <ol className={columnClass}>
           {messages.map((message, i) => (
-            <Item key={message.id} message={message} before={messages[i - 1]} />
+            <Item key={message.id} message={message} before={messages[i - 1]} from={whoIs(thread)} />
           ))}
         </ol>
       </div>

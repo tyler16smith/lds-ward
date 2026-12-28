@@ -6,12 +6,12 @@ import { sameName } from '../../shared/outreach.ts'
 import { NO_TEXT_REASONS, whyNoReply } from '../../shared/texting.ts'
 import { callingsByMember } from '../callings.ts'
 import { db } from '../db.ts'
-import { conflict, only, unavailable } from '../http.ts'
+import { conflict, notFound, only, unavailable } from '../http.ts'
 import type { Presidency } from '../presidency.ts'
 import { leaderRoute } from '../route.ts'
 import { heGroupMembers, members, portalUsers, textMessages, textOptOuts, textReads, textThreads } from '../schema.ts'
 import { sendText } from '../texting.ts'
-import { textingMode, whyNotInTest } from '../twilio.ts'
+import { listMedia, readMedia, textingMode, whyNotInTest } from '../twilio.ts'
 import { inWard, type Ward } from '../ward.ts'
 
 const ok = { ok: true } as const
@@ -61,6 +61,18 @@ async function threadById(ward: Ward, id: number, presidency: Presidency) {
       ),
     'That conversation no longer exists.',
   )
+}
+
+/** Twilio's id for a text someone can see, or null if nothing came with it. */
+async function textWithMedia(ward: Ward, id: number, presidency: Presidency) {
+  const text = only(
+    await db
+      .select({ sid: textMessages.twilioSid, pictures: textMessages.pictures })
+      .from(textMessages)
+      .where(inWard(textMessages, ward, eq(textMessages.id, id), wasKept, ownTexts(presidency))),
+    'That text no longer exists.',
+  )
+  return text.pictures > 0 ? text.sid : null
 }
 
 /** A few details about who a number is linked to. */
@@ -217,6 +229,24 @@ export function registerMessageRoutes(app: Hono) {
     await threadById(ward, id, presidencyOf(user.role))
     await markRead([{ userId: user.id, threadId: id, lastMessageId: body.lastMessageId }])
     return ok
+  })
+
+  leaderRoute(app, 'GET /api/portal/texts/:id/media', 'messages', {}, async ({ id, user, ward }) => {
+    const sid = await textWithMedia(ward, id, presidencyOf(user.role))
+    if (!sid) return []
+    const media = await listMedia(sid)
+    if (!media) throw unavailable('We couldn’t get this from Twilio.')
+    return media
+  })
+
+  leaderRoute(app, 'GET /api/portal/texts/:id/media/file', 'messages', {}, async ({ c, id, user, ward }) => {
+    const sid = await textWithMedia(ward, id, presidencyOf(user.role))
+    const file = c.req.query('file') ?? ''
+    // Twilio's ids for files all look like this, so nothing else can be asked for.
+    if (!sid || !/^ME[0-9a-f]{32}$/.test(file)) throw notFound('Not found')
+    const found = await readMedia(sid, file, c.req.header('Range'))
+    if (!found) throw notFound('Not found')
+    return found
   })
 
   leaderRoute(app, 'PUT /api/portal/messages/:id/member', 'match_numbers', { input: linkInput }, async ({ id, body, ward }) => {

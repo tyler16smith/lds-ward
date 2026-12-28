@@ -111,6 +111,11 @@
     }
   }
 
+  /* The page stays put behind an open photo. */
+  html:has([data-lightbox]) {
+    overflow: hidden;
+  }
+
   section[id] {
     scroll-margin-top: 3.75rem;
   }

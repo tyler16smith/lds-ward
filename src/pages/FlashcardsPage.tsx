@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, EmptyState, Load, Page, Skeleton, SkeletonBox } from '../components/ui'
+import { Button, EmptyState, Load, MediaButton, Page, Skeleton, SkeletonBox } from '../components/ui'
 import type { Response } from '../lib/api'
 import { useApi } from '../lib/useApi'
 
@@ -25,7 +25,8 @@ function Cards({ people }: { people: Card[] }) {
   }
   return (
     <div>
-      <img src={card.photoUrl} alt="Ward member" className="max-h-96 w-full rounded-card bg-subtle object-contain" />
+      {/* No name here or in the full-size photo, because that's the answer. */}
+      <MediaButton key={card.id} items={[{ src: card.photoUrl, alt: 'Ward member' }]} fit="contain" className="h-96 w-full rounded-card" />
       <div className="mt-4 flex min-h-11 items-center justify-center" aria-live="polite">
         {shown ? (
           <p className="text-xl font-semibold">{card.name}</p>

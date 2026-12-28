@@ -1,4 +1,4 @@
-import { ActionButton, ArrowLink, ButtonLink, Card, ConfirmButton, EmptyState, Load, Notice, Skeleton, SkeletonBox } from '../../components/ui'
+import { ActionButton, ArrowLink, Card, ConfirmButton, EmptyState, Load, MediaButton, Notice, Skeleton, SkeletonBox } from '../../components/ui'
 import { api, type Response } from '../../lib/api'
 import { useApi } from '../../lib/useApi'
 import Section from './Section'
@@ -6,19 +6,17 @@ import Section from './Section'
 type Photo = Response<'GET /api/portal/photos'>[number]
 
 function PhotoGrid({ photos, reload }: { photos: Photo[]; reload: () => void }) {
+  const items = photos.map((photo) => ({
+    src: photo.url,
+    alt: photo.activity ? `Photo from ${photo.activity}` : 'Ward photo',
+    caption: photo.activity,
+  }))
   return (
     <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      {photos.map((photo) => (
+      {photos.map((photo, i) => (
         <li key={photo.id}>
           <Card>
-            <ButtonLink variant="plain" href={photo.url} target="_blank" rel="noreferrer">
-              <img
-                src={photo.url}
-                alt={photo.activity ? `Photo from ${photo.activity}, open full size` : 'Open photo full size'}
-                loading="lazy"
-                className="aspect-4/3 w-full rounded-lg bg-subtle object-contain"
-              />
-            </ButtonLink>
+            <MediaButton items={items} index={i} fit="contain" className="aspect-4/3 w-full rounded-lg" />
             <p className="mt-3 font-semibold">{photo.activity ?? 'No activity given'}</p>
             <p className="text-sm text-muted">{photo.submitter ? `From ${photo.submitter}` : 'No name given'}</p>
             <div className={`mt-3 flex flex-wrap items-center gap-2 ${photo.approved ? '-ml-3' : ''}`}>

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowLink, ButtonLink, Load, Page, Skeleton, SkeletonText } from '../components/ui'
+import { ArrowLink, ButtonLink, Load, MediaButton, Page, Skeleton, SkeletonText } from '../components/ui'
 import { useSiteRequest } from '../lib/site'
 
 function Question({ q, children }: { q: string; children: ReactNode }) {
@@ -16,7 +16,10 @@ export default function WelcomePage() {
   const site = request.data
   return (
     <Page title="Welcome">
-      <img src="/ward-hero.jpg" alt="Ward members in front of the Maeser Building" className="mb-6 w-full rounded-card" />
+      <MediaButton
+        items={[{ src: '/ward-hero.jpg', alt: 'Ward members in front of the Maeser Building' }]}
+        className="mb-6 aspect-[1024/682] w-full rounded-card"
+      />
       <Load request={request} skeleton={<SkeletonText lines={8} />}>
         {({ welcomeLetter }) => <p className="whitespace-pre-wrap">{welcomeLetter}</p>}
       </Load>

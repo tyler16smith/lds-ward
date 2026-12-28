@@ -517,7 +517,7 @@ export const textMessages = pgTable(
     // An event is a line about an appointment, like "Booked with Lee". It isn't a text.
     direction: text('direction').$type<'in' | 'out' | 'event'>().notNull(),
     body: text('body').notNull(),
-    // Pictures aren't saved, only how many there were.
+    // How many pictures and videos came with it. Twilio keeps the files, and server/twilio.ts gets them when a leader looks.
     pictures: integer('pictures').notNull().default(0),
     kind: text('kind').$type<'person' | 'list' | 'automatic'>().notNull(),
     // Which reminder this is.

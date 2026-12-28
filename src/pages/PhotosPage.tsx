@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { EmptyState, Form, Load, Notice, Page, PanelButton, Skeleton, SkeletonBox, TextField } from '../components/ui'
+import { EmptyState, Form, Load, MediaButton, Notice, Page, PanelButton, Skeleton, SkeletonBox, TextField } from '../components/ui'
 import { api } from '../lib/api'
 import { shrinkPhoto } from '../lib/photos'
 import { useApi } from '../lib/useApi'
@@ -68,13 +68,16 @@ export default function PhotosPage() {
             <EmptyState>No photos yet. Share the first one.</EmptyState>
           ) : (
             <ul className="grid gap-4 sm:grid-cols-2">
-              {photos.map((photo) => (
+              {photos.map((photo, i) => (
                 <li key={photo.id}>
-                  <img
-                    src={photo.url}
-                    alt={photo.activity ? `Photo from ${photo.activity}` : 'Ward activity'}
-                    loading="lazy"
-                    className="aspect-4/3 w-full rounded-xl object-cover"
+                  <MediaButton
+                    items={photos.map(({ url, activity }) => ({
+                      src: url,
+                      alt: activity ? `Photo from ${activity}` : 'Ward activity',
+                      caption: activity,
+                    }))}
+                    index={i}
+                    className="aspect-4/3 w-full rounded-xl"
                   />
                   {photo.activity && <p className="mt-1 text-sm text-muted">{photo.activity}</p>}
                 </li>

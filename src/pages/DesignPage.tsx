@@ -33,6 +33,7 @@ import {
   LinkCard,
   List,
   ListItem,
+  MediaButton,
   NavList,
   Notice,
   Page,
@@ -46,7 +47,9 @@ import {
   Switch,
   TextArea,
   TextField,
+  type Media,
 } from '../components/ui'
+import sampleVideo from '../assets/sample-video.mp4'
 import { Combobox, DropdownMenu, MultiSelect, SearchMenu, Select, SuggestField } from '../components/ui/dropdowns'
 import { buttonClass } from '../components/ui/styles'
 import { addDays } from '../lib/dates'
@@ -90,6 +93,12 @@ const looks = {
   ],
 }
 const lookTitles = { '--color-primary': 'Main color', '--radius-control': 'Buttons', '--radius-card': 'Cards' }
+
+const sampleMedia: Media[] = [
+  { src: '/ward-hero.jpg', alt: 'Ward members in front of the Maeser Building', caption: 'A photo with a caption' },
+  { kind: 'video', src: sampleVideo, alt: 'A test pattern', caption: 'A video' },
+  { src: '/home-preview.png', alt: 'The front page’s message and globe' },
+]
 
 /** Tries a different look on this tab. Reloading puts it back. */
 function TryLooks() {
@@ -272,6 +281,17 @@ export default function DesignPage() {
             <PanelButton variant="secondary" label="Show details">
               <p>Without a form there’s no bar. Escape, the close button and clicking outside all close it.</p>
             </PanelButton>
+          </div>
+        </Specimen>
+
+        <Specimen title="Photos and videos">
+          <p className="mb-4 text-sm text-muted">
+            Every photo opens full size. The arrow keys and swiping go between them, and Escape closes it.
+          </p>
+          <div className="grid grid-cols-3 gap-2">
+            {sampleMedia.map((item, i) => (
+              <MediaButton key={item.src} items={sampleMedia} index={i} className="aspect-square w-full rounded-lg" />
+            ))}
           </div>
         </Specimen>
 

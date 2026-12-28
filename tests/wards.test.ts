@@ -73,7 +73,7 @@ async function setUp() {
     })
     await db.insert(t.outreach).values({ wardId, requestKey: name, body: name, typeId: id, audience: name, repeatId: id })
     await db.insert(t.outreachRecipients).values({ wardId, outreachId: id, memberId: id, token: token(wardId), status: 'done' })
-    await db.insert(t.textMessages).values({ wardId, threadId: id, direction: 'in', body: name, kind: 'person', status: 'received' })
+    await db.insert(t.textMessages).values({ wardId, threadId: id, direction: 'in', body: name, kind: 'person', status: 'received', twilioSid: `IN${wardId}`, pictures: 1 })
   }
   // A member's calling in each ward. These come last, so the ids above stay the same.
   for (const wardId of [1, 2]) await db.insert(t.leaders).values({ wardId, name: `Ward${wardId}`, memberId: wardId, calling: `Ward${wardId} Teacher` })
@@ -133,6 +133,7 @@ afterEach(async () => {
   await settled()
   vi.useRealTimers()
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   globalThis.queryLog = undefined
 })
 
@@ -161,6 +162,8 @@ const withIds: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'POST /api/portal/messages/:id': () => ({ body: 'Hi' }),
   'POST /api/portal/messages/:id/read': () => ({ lastMessageId: 1 }),
   'PUT /api/portal/messages/:id/member': () => ({ memberId: null }),
+  'GET /api/portal/texts/:id/media': () => undefined,
+  'GET /api/portal/texts/:id/media/file': () => undefined,
   'GET /api/portal/outreach/:id': () => undefined,
   'POST /api/portal/outreach/:id/continue': () => undefined,
   'POST /api/portal/outreach/:id/stop': () => undefined,
@@ -228,12 +231,24 @@ const others: Partial<Record<ApiKey, (id: number) => unknown>> = {
   }),
 }
 
+const PICTURE = `ME${'a'.repeat(32)}`
+/** Stands in for Twilio, which has a picture for every text. */
+function withPictures() {
+  const env = { APP_URL: 'https://ward.example', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 'secret', TWILIO_MESSAGING_SERVICE_SID: 'MG1' }
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
+  vi.stubGlobal('fetch', async (url: string) =>
+    url.endsWith('/Media.json')
+      ? Response.json({ media_list: [{ sid: PICTURE, content_type: 'image/png' }] })
+      : new Response('picture', { headers: { 'Content-Type': 'image/png' } }),
+  )
+}
+
 const wardRoutes = routes.filter((route) => !isSitePath(route.key.split(' ')[1]))
 /** Calls a route with one ward's id or token, from any ward's address. */
 function send(key: ApiKey, id: number, options: { cookie?: string; ward?: string }) {
   const [method, path] = key.split(' ')
   const filled = path.replace(':id', String(id)).replace(':token', token(id))
-  const query = /^DELETE \/api\/(datenight|rides)\//.test(key) ? `?token=${token(id)}` : key.includes('slots') ? '?type=bishop' : ''
+  const query = /^DELETE \/api\/(datenight|rides)\//.test(key) ? `?token=${token(id)}` : key.includes('slots') ? '?type=bishop' : key.endsWith('/file') ? `?file=${PICTURE}` : ''
   return call(method, filled + query, { ...options, body: (withIds[key] ?? others[key])?.(id) })
 }
 
@@ -248,6 +263,7 @@ it('knows every route', () => {
 describe('a ward', () => {
   it.each(Object.keys(withIds) as ApiKey[])('keeps its rows from the other ward: %s', async (key) => {
     const { cookies } = await setUp()
+    if (key.includes('/texts/')) withPictures()
     const [one, two] = [await everythingIn(1), await everythingIn(2)]
     const cookie = key.includes('/portal/') ? cookies[0] : undefined
 

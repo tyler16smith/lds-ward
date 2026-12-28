@@ -8,6 +8,10 @@ import { wardSlug } from './ward.ts'
 export { ApiError }
 export type { Request, RequestArgs, Response }
 
+/** Where the page finds a picture or video someone texted. */
+export const mediaUrl = (textId: number, file: string) =>
+  `${wardApi(`/api/portal/texts/${textId}/media/file`, wardSlug ?? '')}?${new URLSearchParams({ file })}`
+
 /** Calls an endpoint from shared/contract.ts in this page's ward, such as api('DELETE /api/portal/events/:id', { id }). */
 export async function api<K extends ApiKey>(key: K, ...args: RequestArgs<K>): Promise<Response<K>> {
   if (pretend) return pretend.answer(key, args[0] ?? {}) as Promise<Response<K>>

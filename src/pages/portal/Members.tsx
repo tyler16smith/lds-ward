@@ -9,7 +9,7 @@ import {
   type Organization,
 } from '../../../shared/texting.ts'
 import { wardDate } from '../../../shared/time.ts'
-import { Button, ConfirmButton, EmptyState, List, ListItem, Load, Notice, PanelButton, Skeleton, SkeletonList, TextField } from '../../components/ui'
+import { Button, ConfirmButton, EmptyState, List, ListItem, Load, MediaButton, Notice, PanelButton, Skeleton, SkeletonList, TextField } from '../../components/ui'
 import { api, type Response } from '../../lib/api'
 import { formatBirthday, formatDate } from '../../lib/dates'
 import { useApi } from '../../lib/useApi'
@@ -88,7 +88,10 @@ function MemberList({ members, search, reload }: { members: Member[]; search: st
               title={
                 <span className="flex items-center gap-3">
                   {member.photoUrl && (
-                    <img src={member.photoUrl} alt="" loading="lazy" className="size-10 rounded-full object-cover" />
+                    <MediaButton
+                      items={[{ src: member.photoUrl, alt: `Photo of ${member.name}`, caption: member.name }]}
+                      className="size-10 shrink-0 rounded-full"
+                    />
                   )}
                   {member.name}
                 </span>

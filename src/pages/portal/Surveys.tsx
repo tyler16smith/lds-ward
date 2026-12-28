@@ -1,5 +1,5 @@
 import { GENDER_LABELS } from '../../../shared/texting.ts'
-import { ActionButton, ConfirmButton, EmptyState, List, ListItem, Load, Skeleton, SkeletonBox, SkeletonList } from '../../components/ui'
+import { ActionButton, ConfirmButton, EmptyState, List, ListItem, Load, MediaButton, Skeleton, SkeletonBox, SkeletonList } from '../../components/ui'
 import { api, type Response } from '../../lib/api'
 import { formatBirthday, formatInstant } from '../../lib/dates'
 import { useApi } from '../../lib/useApi'
@@ -29,11 +29,9 @@ function Answers({ survey }: { survey: Survey }) {
   return (
     <div className="mt-3 flex flex-wrap gap-4">
       {survey.photoUrl && (
-        <img
-          src={survey.photoUrl}
-          alt={`Sent by ${survey.payload.fullName}`}
-          loading="lazy"
-          className="size-32 rounded-xl object-cover"
+        <MediaButton
+          items={[{ src: survey.photoUrl, alt: `Photo sent by ${survey.payload.fullName}`, caption: survey.payload.fullName }]}
+          className="size-32 shrink-0 rounded-xl"
         />
       )}
       <dl className="grid flex-1 basis-60 content-start gap-1 text-sm">

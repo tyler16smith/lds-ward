@@ -201,7 +201,7 @@ Assumed done outside the code:
 - The service's incoming webhook set to `<APP_URL>/api/twilio/inbound`, and status callbacks to `<APP_URL>/api/twilio/status`.
 - Advanced Opt-Out turned on, so Twilio answers STOP and HELP and tells us which was sent.
 
-**Incoming texts.** The route verifies `X-Twilio-Signature` with Twilio's own library against `APP_URL`, never the request's Host header. It saves the message once by its Twilio id, so a repeated webhook changes nothing. It replies with empty TwiML. Pictures aren't stored in the first version. The thread says "Sent a picture."
+**Incoming texts.** The route verifies `X-Twilio-Signature` with Twilio's own library against `APP_URL`, never the request's Host header. It saves the message once by its Twilio id, so a repeated webhook changes nothing. It replies with empty TwiML. Only the number of pictures and videos is saved. Twilio keeps the files, and the inbox gets them from there when a leader opens the conversation, through a route that checks who is asking.
 
 **Opt-outs.** STOP records the number in `text_opt_outs` and cancels its scheduled texts, because Twilio doesn't cancel those itself. START clears it. Error 21610 when sending is treated as an opt-out too. Opt-outs belong to the number, so they survive deleting and re-adding a member.
 
