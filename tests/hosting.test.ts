@@ -31,6 +31,16 @@ it('has the same redirects and headers on both hosts', () => {
   )
 })
 
+it('runs the daily jobs from one host at a time, and never from the test copy', () => {
+  const { env } = JSON.parse(readFileSync('wrangler.jsonc', 'utf8').replace(/^\s*\/\/.*$/gm, ''))
+  const vercel = (JSON.parse(readFileSync('vercel.json', 'utf8')).crons ?? []).map((job: { schedule: string }) => job.schedule)
+  const cloudflare: string[] = env.production.triggers.crons
+  expect([...vercel, ...cloudflare].sort()).toEqual(['0 12 * * *', '0 18 * * *'])
+  expect(vercel.length === 0 || cloudflare.length === 0).toBe(true)
+  expect(env.preview.triggers).toBeUndefined()
+  expect(env.preview.r2_buckets[0].bucket_name).not.toBe(env.production.r2_buckets[0].bucket_name)
+})
+
 it('a Worker refuses to start without knowing which site it is', () => {
   vi.stubEnv('SITE_STAGE', '')
   expect(requireStage).toThrow('SITE_STAGE')

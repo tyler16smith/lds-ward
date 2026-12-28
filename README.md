@@ -99,6 +99,12 @@ The real site is still on Vercel. The same code also runs as a Cloudflare Worker
 - `npm run worker` runs the built site in Cloudflare's runtime on your computer, with the database in `.env`.
 - `npm run worker:preview` runs every check, then puts a copy on the internet. It needs its own database with made-up people: `npx wrangler secret put DATABASE_URL --env preview`. It never texts anyone or changes a real calendar. Set the secret before the first deploy, because the code connects to the database as it starts.
 
+**The real site** is `production` in `wrangler.jsonc`. It has no address and no daily jobs until the switch.
+
+1. Enter each secret listed there with `npx wrangler secret put <name> --env production`. Reuse `CONNECTION_ENCRYPTION_KEY`, or leaders have to connect their calendars again. A deploy stops if one is missing.
+2. On GitHub, add `DATABASE_URL` and `CLOUDFLARE_API_TOKEN` to the `production` environment.
+3. On the day: turn off Vercel's deploys, copy the photos, move the daily jobs and the address into `wrangler.jsonc`, then set the repository variable `CLOUDFLARE_DEPLOYS` to `on`. From then on, each push to `main` is checked, migrates the database and goes live.
+
 It needs the Workers Paid plan, because checking a password takes more time than the free plan allows. Photos go in R2.
 
 ## Texting
