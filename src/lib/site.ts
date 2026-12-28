@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect } from 'react'
 import type { Response } from './api'
+import { pretend } from './pretend'
 import type { ApiResult } from './useApi'
 
 /** What the site is called outside a ward, and until a ward's name loads. */
@@ -26,6 +27,8 @@ export function useSiteRequest() {
 export function usePageTitle(title?: string) {
   const name = useContext(SiteContext)?.data?.wardName ?? SITE_NAME
   useEffect(() => {
+    // The demo shows two pages at once, and its tab keeps one name.
+    if (pretend) return
     document.title = title ? `${title} · ${name}` : name
   }, [title, name])
 }

@@ -1,28 +1,16 @@
-import type { Api, ApiKey, Json } from '../../shared/contract.ts'
+import type { ApiKey } from '../../shared/contract.ts'
 import { isSitePath, wardApi } from '../../shared/wards.ts'
-import { wardSlug } from './ward'
+import { ApiError } from './apiError.ts'
+import type { Request, RequestArgs, Response } from './apiTypes.ts'
+import { pretend } from './pretend.ts'
+import { wardSlug } from './ward.ts'
 
-export class ApiError extends Error {
-  status: number
-  constructor(message: string, status: number) {
-    super(message)
-    this.status = status
-  }
-}
-
-export type Response<K extends ApiKey> = Json<Api[K]['res']>
-
-type Part<K extends ApiKey, Name extends string> = Api[K] extends Record<Name, infer V> ? Record<Name, V> : unknown
-export type Request<K extends ApiKey> = Part<K, 'body'> &
-  Part<K, 'query'> &
-  (K extends `${string}/:id${string}` ? { id: number } : unknown) &
-  (K extends `${string}/:token${string}` ? { token: string } : unknown)
-
-/** Options can be left out only when the endpoint takes none. */
-export type RequestArgs<K extends ApiKey> = unknown extends Request<K> ? [] : [Request<K>]
+export { ApiError }
+export type { Request, RequestArgs, Response }
 
 /** Calls an endpoint from shared/contract.ts in this page's ward, such as api('DELETE /api/portal/events/:id', { id }). */
 export async function api<K extends ApiKey>(key: K, ...args: RequestArgs<K>): Promise<Response<K>> {
+  if (pretend) return pretend.answer(key, args[0] ?? {}) as Promise<Response<K>>
   const { id, token, body, query } = (args[0] ?? {}) as {
     id?: number
     token?: string

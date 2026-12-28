@@ -56,6 +56,7 @@ import {
 import { Combobox, Select } from '../../components/ui/dropdowns'
 import { api, type Response } from '../../lib/api'
 import { formatDate, formatInstant } from '../../lib/dates'
+import { pretend } from '../../lib/pretend'
 import { useAction } from '../../lib/useAction'
 import { useApi } from '../../lib/useApi'
 import { useLive } from '../../lib/useLive'
@@ -258,7 +259,7 @@ function Compose({
         ? 'Choose what the booking link is for.'
         : null
   const problem =
-    (mode === 'off' && modeNote.off) || (chosen.length === 0 && 'Choose at least one person.') || messageProblem || (!canSendList() && LIST_HOURS)
+    (mode === 'off' && modeNote.off) || (chosen.length === 0 && 'Choose at least one person.') || messageProblem || (!canSendList(pretend?.now()) && LIST_HOURS)
 
   async function save() {
     const content = {
@@ -286,7 +287,6 @@ function Compose({
         <div className="grid gap-4 sm:grid-cols-2">
           <Select
             label="Text"
-            className="sm:col-span-2"
             value={who}
             options={whoOptions}
             onChange={(value) => {
@@ -296,6 +296,7 @@ function Compose({
           />
           <Select
             label="Only those who haven’t booked"
+            className="sm:col-start-1"
             value={notBooked}
             options={[{ value: '', label: 'Don’t check' }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
             onChange={(value) => {
@@ -530,12 +531,29 @@ function ComposeSkeleton() {
 
 const back = { to: '/portal/outreach', label: 'All lists' }
 
-function NewList({ userName, role, onSaved }: { userName: string; role: Role; onSaved: (id: number) => void }) {
+/** The first message, or the template for a type in the address, like ?new=1&type=tithing. */
+function firstDraft(role: Role, { types }: Directory, slug: string | null): Draft {
+  const type = types.find((t) => t.slug === slug)
+  const draft = newDraft(role)
+  return type ? { ...draft, body: templateFor(type.slug, presidencyOf(role)), typeId: String(type.id) } : draft
+}
+
+function NewList({
+  userName,
+  role,
+  type,
+  onSaved,
+}: {
+  userName: string
+  role: Role
+  type: string | null
+  onSaved: (id: number) => void
+}) {
   const directory = useApi('GET /api/portal/outreach/people')
   return (
     <Page title="Text a list" back={back} intro="Each person gets their own text from the ward’s number. Nobody sees who else got one.">
       <Load request={directory} skeleton={<ComposeSkeleton />}>
-        {(data) => <Compose directory={data} draft={newDraft(role)} userName={userName} role={role} onSaved={onSaved} />}
+        {(data) => <Compose directory={data} draft={firstDraft(role, data, type)} userName={userName} role={role} onSaved={onSaved} />}
       </Load>
     </Page>
   )
@@ -919,6 +937,6 @@ export default function Outreach({ userName, role }: { userName: string; role: R
   }
   if (listId) return <OneList key={listId} id={listId} startNow={listId === justSaved} onStarted={() => setJustSaved(null)} />
   if (againId) return <TextAgain key={againId} id={againId} userName={userName} role={role} onSaved={open} />
-  if (params.get('new')) return <NewList userName={userName} role={role} onSaved={open} />
+  if (params.get('new')) return <NewList type={params.get('type')} userName={userName} role={role} onSaved={open} />
   return <AllLists />
 }

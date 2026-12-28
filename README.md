@@ -44,6 +44,8 @@ Each ward's members, leaders, appointments and photos belong to that ward alone.
 
 The front page, `/`, sells texting, booking links and calendar sync, and leads to `/start`, where a ward can sign itself up. Its site works right away, but it isn't on the front page's list, because anyone could make up a ward. To put one there once you know it's real, set `listed` on its row in `wards`.
 
+`/demo` lets a leader try texting and booking in a made-up ward. It runs in the browser, so nothing is saved or sent.
+
 To add a ward yourself, run this and it lists what it needs:
 
 ```bash

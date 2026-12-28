@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { pretend } from './pretend'
 import type { ApiResult } from './useApi'
 
 const EVERY = 15 * 1000
@@ -15,8 +16,11 @@ export function useLive<T>(request: ApiResult<T>): ApiResult<T> & { stale: boole
     }
     const timer = setInterval(check, EVERY)
     document.addEventListener('visibilitychange', check)
+    // The demo says when something changed, so its two sides move together.
+    const stop = pretend?.subscribe(reload)
     return () => {
       clearInterval(timer)
+      stop?.()
       document.removeEventListener('visibilitychange', check)
     }
   }, [reload])

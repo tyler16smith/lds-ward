@@ -12,7 +12,8 @@ import {
   type Organization,
   type TextStatus,
 } from '../shared/texting.ts'
-import { sayTime, sayWhen } from '../shared/time.ts'
+import { bookedText, cancelledText, movedText, reminderText } from '../shared/appointmentTexts.ts'
+import { sayWhen } from '../shared/time.ts'
 import { after } from './after.ts'
 import { pushAppointments } from './calendars.ts'
 import { db, rowsOf } from './db.ts'
@@ -249,7 +250,7 @@ export async function retryCancels() {
 
 const withLeader = ({ leaderName }: Appointment) => (leaderName ? ` with ${leaderName}` : '')
 const changeLink = (ward: Ward, { manageToken }: Appointment) =>
-  manageToken ? ` Change it: ${wardUrl(ward, `/appt/change#${manageToken}`)}` : ''
+  manageToken ? wardUrl(ward, `/appt/change#${manageToken}`) : null
 
 const wardAddress = async (ward: WardId) =>
   (await db.select({ address: settings.address }).from(settings).where(eq(settings.id, ward.id)))[0]?.address
@@ -282,9 +283,7 @@ export async function scheduleReminders(id: number) {
     const body = await withIntro(
       ward,
       threadId,
-      reminder === 'day'
-        ? `Reminder: your appointment${withLeader(appointment)} is ${sayWhen(startsAt)}${address ? `, ${address}` : ''}.${changeLink(ward, appointment)}`
-        : `Reminder: your appointment${withLeader(appointment)} is at ${sayTime(startsAt)}.`,
+      reminderText(reminder, { leaderName: appointment.leaderName, startsAt, address, changeLink: changeLink(ward, appointment) }),
     )
     // Only if the appointment is still at this time. Someone may have moved it a moment ago,
     // and the index on reminders stops two of the same.
@@ -345,24 +344,22 @@ type Change = 'booked' | 'moved' | 'cancelled'
 
 function wording(ward: Ward, change: Change, appointment: Appointment, startsAt: Date, address?: string) {
   const when = sayWhen(startsAt)
-  const who = appointment.leaderName
-  const place = address ? `, ${address}` : ''
-  // Never what the appointment is for. Phones show texts on their lock screens.
+  const about = { leaderName: appointment.leaderName, startsAt, address, changeLink: changeLink(ward, appointment) }
   if (change === 'booked') {
     return {
       event: `Booked${withLeader(appointment)}, ${when}`,
-      text: `You're set${who ? ` with ${who}` : ''}, ${when}${place}.${changeLink(ward, appointment)}`,
+      text: bookedText(about),
     }
   }
   if (change === 'moved') {
     return {
       event: `Moved to ${when}${withLeader(appointment)}`,
-      text: `Your appointment is now ${when}${withLeader(appointment)}${place}.${changeLink(ward, appointment)}`,
+      text: movedText(about),
     }
   }
   return {
     event: `Cancelled: ${when}${withLeader(appointment)}`,
-    text: `Your appointment on ${when} is cancelled. Book again: ${wardUrl(ward, '/appt')}`,
+    text: cancelledText(startsAt, wardUrl(ward, '/appt')),
   }
 }
 

@@ -96,7 +96,9 @@ const outside = [...readFileSync('src/OutsideWard.tsx', 'utf8').matchAll(/<Route
 
 it('pages outside a ward are never hidden by an old address or mistaken for a ward', () => {
   expect(outside).toEqual(['/', '/start', '*'])
-  for (const path of outside) {
+  // The demo has no router around it, so src/main.tsx picks it instead.
+  expect(readFileSync('src/main.tsx', 'utf8')).toContain('isDemo ?')
+  for (const path of [...outside, '/demo']) {
     const first = path.split('/')[1] ?? ''
     expect(OLD_PAGES).not.toContain(first)
     expect(isWardSlug(first)).toBe(false)

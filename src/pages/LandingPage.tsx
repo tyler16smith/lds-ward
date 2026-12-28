@@ -140,7 +140,12 @@ const questions: { q: string; a: string; link?: { href: string; label: string } 
 function SetUp() {
   return (
     <div className="grid justify-items-center gap-3">
-      <ButtonLink to="/start">Set up your ward</ButtonLink>
+      <div className="flex flex-wrap justify-center gap-3">
+        <ButtonLink to="/start">Set up your ward</ButtonLink>
+        <ButtonLink variant="secondary" href="/demo" className="dark:bg-surface">
+          Try the demo
+        </ButtonLink>
+      </div>
       <p className="max-w-sm text-sm text-balance text-muted">Booking works today. Texting turns on once your ward’s number is registered.</p>
     </div>
   )
@@ -180,6 +185,9 @@ export default function LandingPage() {
       <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 px-4 py-4 lg:px-8">
         <p className="font-display text-xl tracking-tight">{SITE_NAME}</p>
         <nav aria-label="Main" className="-mr-3 flex">
+          <ButtonLink variant="ghost" href="/demo" className="max-sm:hidden">
+            Try the demo
+          </ButtonLink>
           <ButtonLink variant="ghost" to="#wards">
             Find your ward
           </ButtonLink>
@@ -199,6 +207,9 @@ export default function LandingPage() {
         <FanOut>
           <h2 className="text-3xl text-balance md:text-4xl">One message out. Everyone books in one place.</h2>
           <p className="mt-2 text-muted">Each person gets their own link, with their name already filled in.</p>
+          <ButtonLink href="/demo" className="mt-5">
+            Try the demo
+          </ButtonLink>
         </FanOut>
 
         <section className="border-y border-edge bg-white dark:bg-surface">
