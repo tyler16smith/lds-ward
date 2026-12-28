@@ -13,9 +13,9 @@ Start with one pilot ward on Bird, using all four numbers. Nobody uses texting t
 
 ## Rules for the whole project
 
-- One PR per phase. Pushing to `main` deploys and migrates the real database, so Tyler merges. Stop after each phase.
+- Work on `main`, with no pull requests. Pushing deploys and migrates the real database, so push only what's safe on the real site. Stop after each phase.
 - Texting stays off for every ward until Phase 7.
-- Follow `CLAUDE.md`, and update it in the same PR when a rule changes. Migrations must work with the old code too: add first, drop in a later deploy.
+- Follow `CLAUDE.md`, and update it in the same commit when a rule changes. Migrations must work with the old code too: add first, drop in a later deploy.
 - Don't create accounts, buy numbers, submit a registration, spend money or text a real person.
 - Real sending needs `LIVE_SMS_ENABLED`, off by default. Everything is built and tested with a mock provider.
 - `FREEFORM_SMS_ENABLED` is on by default. When it's off, leaders can send only unedited templates, and can't type replies. The server enforces it.
@@ -51,7 +51,7 @@ Nothing about texting changes here. The database stays on Neon.
 4. Turn off Vercel's deploys and jobs before Cloudflare's start, so migrations and jobs never run from both.
 5. Move the domain when Tyler says so. Keep Vercel ready to switch back to for a week.
 
-Remove the Vercel packages and `vercel.json` in a later PR.
+Remove the Vercel packages and `vercel.json` in a later deploy.
 
 **Done when** every page, sign-in, photo, calendar connection, redirect and daily job works on Cloudflare, with the same security headers.
 

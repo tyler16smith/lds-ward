@@ -12,6 +12,8 @@ Public ward sites and leader portals, one per ward, at addresses like `/provo-ys
 - `npx vitest run tests/privacy.test.ts`: one test file. Tests use an in-memory Postgres and never touch the database in `.env`.
 - `npm run db:generate -- --name what_changed`, then `npm run db:migrate`: change the database
 
+Work on `main`. Don't create pull requests, and don't leave work on a branch. Pushing deploys the real site, so run `npm run check` first.
+
 ## Where things are
 
 - `shared/contract.ts`: every API endpoint's types. Both sides are built against it.

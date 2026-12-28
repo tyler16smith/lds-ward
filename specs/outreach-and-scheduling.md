@@ -314,7 +314,7 @@ Secrets go in `.env` and Vercel, never in the repo. One daily job is all this ne
 
 ## Build order
 
-Each phase is its own pull request and is useful alone.
+Each phase is useful alone.
 
 | Phase | What | Done when |
 | --- | --- | --- |
