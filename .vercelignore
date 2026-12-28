@@ -1,0 +1,14 @@
+# What `vercel` must never upload. It doesn't read .gitignore for this.
+.env
+.env.*
+backups
+uploads
+.claude
+dist
+node_modules
+tests
+specs
+private-notes
+*.log
+*.dump
+.DS_Store

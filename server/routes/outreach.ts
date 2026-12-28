@@ -1,0 +1,268 @@
+import { and, asc, desc, eq, sql } from 'drizzle-orm'
+import type { Hono } from 'hono'
+import { listInput, listTestInput, skipInput } from '../../shared/inputs.ts'
+import { presidencyOf } from '../../shared/permissions.ts'
+import { canSendList, fillIn, hasBooked, LIST_HOURS, nextRepeat, whoGetsRepeat } from '../../shared/outreach.ts'
+import { NO_TEXT_REASONS, whyNoText } from '../../shared/texting.ts'
+import { wardToday } from '../../shared/time.ts'
+import { db, rowsOf } from '../db.ts'
+import { badRequest, conflict, only, unavailable } from '../http.ts'
+import {
+  bookingsByMember,
+  chosenMembers,
+  directoryOf,
+  inviteLink,
+  isWaiting,
+  membersToText,
+  recipientsOf,
+  sendBatch,
+  waitingCounts,
+} from '../outreach.ts'
+import { ownTypes, type Presidency } from '../presidency.ts'
+import { dateAfter } from '../repeats.ts'
+import { leaderRoute } from '../route.ts'
+import { appointmentTypes, outreach, outreachRecipients, outreachRepeats, portalUsers } from '../schema.ts'
+import { sendText } from '../texting.ts'
+import { INVITE_LENGTH } from '../tokens.ts'
+import { textingMode, whyNotInTest } from '../twilio.ts'
+import { inWard, settingsOf, wardUrl, type Ward } from '../ward.ts'
+
+const ok = { ok: true } as const
+
+const lists = () =>
+  db
+    .select({
+      id: outreach.id,
+      body: outreach.body,
+      typeId: outreach.typeId,
+      audience: outreach.audience,
+      createdAt: outreach.createdAt,
+      createdBy: outreach.createdBy,
+      organization: outreach.organization,
+      typeName: appointmentTypes.name,
+      authorName: portalUsers.name,
+      automatic: sql<boolean>`${outreach.repeatId} IS NOT NULL`,
+    })
+    .from(outreach)
+    .leftJoin(appointmentTypes, eq(appointmentTypes.id, outreach.typeId))
+    .leftJoin(portalUsers, eq(portalUsers.id, outreach.createdBy))
+
+/** A presidency's own lists, or every list for the bishopric and secretaries. */
+const ownLists = (ward: Ward, presidency: Presidency) =>
+  inWard(outreach, ward, presidency ? eq(outreach.organization, presidency) : undefined)
+
+const listById = async (ward: Ward, id: number, presidency: Presidency) =>
+  only(await lists().where(and(eq(outreach.id, id), ownLists(ward, presidency))), 'That list no longer exists.')
+
+/** The same, for lists that repeat. */
+const ownRepeats = (ward: Ward, presidency: Presidency) =>
+  inWard(outreachRepeats, ward, presidency ? eq(outreachRepeats.organization, presidency) : undefined)
+
+const repeatById = async (ward: Ward, id: number, presidency: Presidency) =>
+  only(
+    await db.select().from(outreachRepeats).where(and(eq(outreachRepeats.id, id), ownRepeats(ward, presidency))),
+    'That list doesn’t repeat anymore.',
+  )
+
+/** Every repeating list, soonest first, with who would get it today. */
+async function repeatsFor(ward: Ward, presidency: Presidency) {
+  const rows = await db
+    .select({ repeat: outreachRepeats, typeName: appointmentTypes.name, typeSlug: appointmentTypes.slug, authorName: portalUsers.name })
+    .from(outreachRepeats)
+    .leftJoin(appointmentTypes, eq(appointmentTypes.id, outreachRepeats.typeId))
+    .leftJoin(portalUsers, eq(portalUsers.id, outreachRepeats.createdBy))
+    .where(ownRepeats(ward, presidency))
+    .orderBy(asc(outreachRepeats.nextOn), asc(outreachRepeats.id))
+  // By the presidency each belongs to, not the reader's, because that's who it goes out for.
+  const owners = [...new Set(rows.map((r) => r.repeat.organization))]
+  const directories = new Map(await Promise.all(owners.map(async (owner) => [owner, await directoryOf(ward, owner)] as const)))
+  return rows.map(({ repeat, ...names }) => {
+    const { people, groups } = directories.get(repeat.organization)!
+    const { id, body, audience, months, nextOn } = repeat
+    return {
+      ...{ id, body, audience, months, nextOn },
+      ...names,
+      afterNext: dateAfter(repeat),
+      people: whoGetsRepeat(people, groups, repeat.rule, repeat.typeId).length,
+    }
+  })
+}
+
+const typeById = async (ward: Ward, id: number, presidency: Presidency) =>
+  only(
+    await db.select().from(appointmentTypes).where(and(eq(appointmentTypes.id, id), ownTypes(ward, presidency))),
+    'That appointment type no longer exists.',
+  )
+
+function mustBeOn(ward: Ward) {
+  if (textingMode(ward) === 'off') throw unavailable('Texting isn’t set up yet.')
+}
+
+export function registerOutreachRoutes(app: Hono) {
+  leaderRoute(app, 'GET /api/portal/outreach', 'messages', {}, async ({ user, ward }) => {
+    const presidency = presidencyOf(user.role)
+    const [rows, counts, recipients, people, repeats] = await Promise.all([
+      lists().where(ownLists(ward, presidency)).orderBy(desc(outreach.id)),
+      waitingCounts(ward),
+      db.select({ outreachId: outreachRecipients.outreachId, memberId: outreachRecipients.memberId })
+        .from(outreachRecipients)
+        .where(inWard(outreachRecipients, ward)),
+      membersToText(ward),
+      repeatsFor(ward, presidency),
+    ])
+    const booked = await bookingsByMember(ward, people, presidency)
+    return {
+      mode: textingMode(ward),
+      repeats,
+      lists: rows.map(({ createdBy: _createdBy, organization: _organization, ...list }) => {
+        const { typeId, createdAt } = list
+        const count = counts.find((c) => c.outreachId === list.id)
+        return {
+          ...list,
+          people: count?.people ?? 0,
+          waiting: count?.waiting ?? 0,
+          booked:
+            typeId === null
+              ? 0
+              : recipients.filter(
+                  (r) => r.outreachId === list.id && hasBooked({ booked: booked.get(r.memberId) ?? [] }, typeId, createdAt),
+                ).length,
+        }
+      }),
+    }
+  })
+
+  // Before the route with an :id, which would also match this path.
+  leaderRoute(app, 'GET /api/portal/outreach/people', 'messages', {}, async ({ user, ward }) => {
+    const presidency = presidencyOf(user.role)
+    const [directory, types, site] = await Promise.all([
+      directoryOf(ward, presidency),
+      db
+        .select({ id: appointmentTypes.id, slug: appointmentTypes.slug, name: appointmentTypes.name })
+        .from(appointmentTypes)
+        .where(ownTypes(ward, presidency))
+        .orderBy(asc(appointmentTypes.id)),
+      settingsOf(ward),
+    ])
+    return {
+      mode: textingMode(ward),
+      wardName: site.wardName,
+      linkStart: inviteLink(ward, ''),
+      tokenLength: INVITE_LENGTH,
+      types,
+      ...directory,
+    }
+  })
+
+  leaderRoute(app, 'GET /api/portal/outreach/:id', 'messages', {}, async ({ id, user, ward }) => {
+    const presidency = presidencyOf(user.role)
+    const { createdBy: _createdBy, organization: _organization, ...list } = await listById(ward, id, presidency)
+    return { ...list, mode: textingMode(ward), recipients: await recipientsOf(ward, list, presidency) }
+  })
+
+  // Saves who it's for. Nobody is texted until the page asks for the first batch.
+  leaderRoute(app, 'POST /api/portal/outreach', 'messages', { input: listInput }, async ({ body, user, ward }) => {
+    mustBeOn(ward)
+    if (!canSendList()) throw conflict(LIST_HOURS)
+    const presidency = presidencyOf(user.role)
+    if (body.typeId) await typeById(ward, body.typeId, presidency)
+    const { repeat } = body
+    if (repeat?.notBooked) await typeById(ward, repeat.notBooked, presidency)
+    const today = wardToday()
+    const chosen = chosenMembers(ward, presidency, body.memberIds)
+    // One statement, so a list is never saved without its people, or its repeat saved twice.
+    const result = await db.execute(sql`
+      WITH list AS (
+        INSERT INTO outreach (ward_id, request_key, body, type_id, audience, created_by, organization)
+        SELECT ${ward.id}::int, ${body.requestKey}::text, ${body.body}::text, ${body.typeId ?? null}::int, ${body.audience}::text, ${user.id}::int, ${presidency}::text
+        WHERE EXISTS (SELECT 1 FROM ${chosen})
+        ON CONFLICT (request_key) DO NOTHING RETURNING *
+      ), people AS (
+        INSERT INTO outreach_recipients (ward_id, outreach_id, member_id, token)
+        SELECT m.ward_id, list.id, m.id, c.token FROM list, ${chosen} ORDER BY m.name, m.id
+      ), repeats AS (
+        INSERT INTO outreach_repeats (ward_id, body, type_id, audience, rule, months, starts_on, next_on, created_by, organization)
+        SELECT ward_id, body, type_id, r.audience, r.rule, r.months, r.starts_on, r.next_on, created_by, organization
+        FROM list, jsonb_to_record(${JSON.stringify(
+          repeat
+            ? {
+                audience: repeat.audience,
+                rule: { who: repeat.who, changed: repeat.changed, notBooked: repeat.notBooked, withinDays: repeat.withinDays },
+                months: repeat.months,
+                starts_on: today,
+                next_on: nextRepeat(today, repeat.months, today),
+              }
+            : {},
+        )}::text::jsonb) AS r(audience text, rule jsonb, months int, starts_on date, next_on date)
+        WHERE r.months IS NOT NULL
+      )
+      SELECT id FROM list
+    `)
+    const [made] = rowsOf<{ id: number }>(result)
+    if (made) return { id: made.id }
+    const [same] = await db.select({ id: outreach.id }).from(outreach).where(inWard(outreach, ward, eq(outreach.requestKey, body.requestKey)))
+    if (!same) throw badRequest('Those members no longer exist. Reload the page and try again.')
+    return same
+  })
+
+  // Goes to someone who agreed to texts, like any other. The link is the ordinary one, since it isn't an invitation.
+  leaderRoute(app, 'POST /api/portal/outreach/test', 'messages', { input: listTestInput }, async ({ body, user, ward }) => {
+    mustBeOn(ward)
+    const presidency = presidencyOf(user.role)
+    const person = (await membersToText(ward)).find(
+      (m) => m.id === body.memberId && (!presidency || m.organization === presidency),
+    )
+    const { name, mobile, ...rest } = only(person ? [person] : [], 'That member no longer exists.')
+    const reason = whyNoText({ ...rest, mobile }) ?? whyNotInTest(ward, mobile)
+    if (reason || !mobile) throw conflict(`You can’t text them: ${NO_TEXT_REASONS[reason ?? 'unreadable']}.`)
+    const link = body.typeId ? wardUrl(ward, `/appt?type=${(await typeById(ward, body.typeId, presidency)).slug}`) : ''
+    const status = await sendText({
+      ward,
+      mobile,
+      body: fillIn(body.body, { name, link }),
+      kind: 'person',
+      authorId: user.id,
+      organization: presidency,
+    })
+    if (status === null) throw conflict(`You can’t text them: ${NO_TEXT_REASONS.opted_out}.`)
+    if (status === 'failed' || status === 'unknown') {
+      throw unavailable('Twilio didn’t take the test. Open their conversation under Messages to see why.')
+    }
+    return ok
+  })
+
+  leaderRoute(app, 'POST /api/portal/outreach/:id/continue', 'messages', {}, async ({ id, user, ward }) => {
+    const list = await listById(ward, id, presidencyOf(user.role))
+    mustBeOn(ward)
+    if (!canSendList()) throw conflict(LIST_HOURS)
+    return sendBatch(ward, list)
+  })
+
+  // For a mistake noticed partway. Texts that already went can't be taken back.
+  leaderRoute(app, 'POST /api/portal/outreach/:id/stop', 'messages', {}, async ({ id, user, ward }) => {
+    await listById(ward, id, presidencyOf(user.role))
+    await db
+      .update(outreachRecipients)
+      .set({ status: 'skipped', skipReason: 'stopped' })
+      .where(inWard(outreachRecipients, ward, eq(outreachRecipients.outreachId, id), isWaiting))
+    return ok
+  })
+
+  leaderRoute(app, 'POST /api/portal/outreach/repeats/:id/skip', 'messages', { input: skipInput }, async ({ id, body, user, ward }) => {
+    const repeat = await repeatById(ward, id, presidencyOf(user.role))
+    // Nothing happens if someone else skipped it first, or it just went out.
+    const [skipped] = await db
+      .update(outreachRepeats)
+      .set({ nextOn: dateAfter(repeat) })
+      .where(inWard(outreachRepeats, ward, eq(outreachRepeats.id, id), eq(outreachRepeats.nextOn, body.nextOn)))
+      .returning({ id: outreachRepeats.id })
+    if (!skipped) throw conflict('The next date already changed. Reload the page to see it.')
+    return ok
+  })
+
+  leaderRoute(app, 'DELETE /api/portal/outreach/repeats/:id', 'messages', {}, async ({ id, user, ward }) => {
+    await repeatById(ward, id, presidencyOf(user.role))
+    await db.delete(outreachRepeats).where(inWard(outreachRepeats, ward, eq(outreachRepeats.id, id)))
+    return ok
+  })
+}

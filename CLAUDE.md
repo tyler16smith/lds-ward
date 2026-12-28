@@ -1,0 +1,108 @@
+# Ward sites
+
+This repo is public (`tyler16smith/lds-ward`, MIT), so never commit real people's details, secrets, or photos we don't have the rights to. Pushing to `main` deploys to the real site, so run new migrations first. Open questions about Church policy, permission or registrations go in `private-notes/`, which git ignores, never in `specs/`.
+
+Public ward sites and leader portals, one per ward, at addresses like `/provo-ysa-172`. Real members' details live here, so privacy comes before convenience.
+
+## Commands
+
+- `npm run dev`: site on 5173, API on 3001
+- `npm run check`: types, lint, tests, migration check and build. Run it before you call work done. CI runs the same thing.
+- `npx vitest run tests/privacy.test.ts`: one test file. Tests use an in-memory Postgres and never touch the database in `.env`.
+- `npm run db:generate -- --name what_changed`, then `npm run db:migrate`: change the database
+
+## Where things are
+
+- `shared/contract.ts`: every API endpoint's types. Both sides are built against it.
+- `shared/inputs.ts`: what the API accepts (zod). `shared/permissions.ts`: roles. `shared/time.ts`: Mountain Time. `shared/schedule.ts`: works out open appointment times.
+- `server/schema.ts`: tables. `server/routes/`: endpoints. `api/index.ts`: the one Vercel function.
+- `src/components/ui/`: buttons, fields, forms, cards, dialogs. `src/index.css`: every color and font.
+- `src/pages/`: one file per page. `src/pages/portal/`: one file per portal section.
+
+## Wards
+
+- Every row belongs to one ward, and nothing crosses between them. Every query names the ward, with `inWard(table, ward, ...)` from `server/ward.ts`. Get the ward from the route, never from what someone sent.
+- `publicRoute` and `leaderRoute` pass `ward`. A leader's account works only in its own ward. `siteRoute` is for the few things outside a ward, like the list of wards.
+- Pages and `api()` never mention the ward: the router and `src/lib/ward.ts` add it. Links the server makes need `wardUrl()`.
+- A new table needs `wardId()` in `server/schema.ts`. A reference to another table includes `ward_id`, so the database refuses to link two wards.
+- `tests/wards.test.ts` tries every route from another ward and fails if a query leaves the ward out. Add new routes there. An exception needs a reason beside it.
+- Never write a ward's name, city or temple into a page. They come from the ward's settings.
+- One ward has texting (`wards.texting`), because the number is registered to it. Check the ward before showing anything about texts.
+- New pages go in `NEW_PAGES` in `tests/nav.test.ts`. Only pages from before there were several wards redirect from a short address.
+- `/` is the landing page (`LandingPage.tsx`), which leads to `/start` and lists the `listed` wards. It leads with texting, then booking links and calendar sync, not a website. The message that retypes itself, the globe that turns with the mouse, and the lines that follow the scroll are in `src/components/landing/`. They all hold still for people who ask for less motion. It's the only page with a dark mode, which follows the device: tokens change in `src/index.css`, and white things need `dark:bg-surface`. Claim only what works on the real site today, and keep the note that texting is off for a new ward.
+- Link previews: `index.html` is for `/` and `/start`, and `ward.html` is for every ward page and booking link, so members never see the pitch to leaders. `vercel.json` picks which. `public/home-preview.png` is the landing page's message and globe without the headline, which is already the title. Remake it when they change.
+- Anyone can start a ward at `/start` (`POST /api/wards`). It's never `listed` or `texting` until Tyler says so, and nothing about it is checked, so don't treat its name as real.
+
+## Adding an endpoint
+
+1. Add it to `Api` in `shared/contract.ts`, and its input to `shared/inputs.ts`.
+2. Register it with `publicRoute` or `leaderRoute` from `server/route.ts`. Never use `app.get` and friends directly.
+3. Routes a service calls (Twilio, the daily job) use `rawRoute`, which needs its own check of who is calling.
+4. A new public endpoint also goes in the list in `tests/access.test.ts`. That is deliberate: stop and ask whether the public should have it.
+5. Call it with `api()` or `useApi()`. Show loading and errors with `<Load>`, and give it a `skeleton`.
+
+## Privacy rules
+
+- Public responses never include private leader contacts, private event locations, apartments, who joined a date night or ride, who sent a photo, or manage tokens. `tests/privacy.test.ts` checks this. Extend it when you add a public field.
+- `leaders` holds every calling, and the public sees only `listed` ones. `publicLeader()` names each field it sends, so a new column stays private.
+- Surveys and photos from the public wait for a leader's approval.
+- Only the bishopric role sees appointment notes, because notes to the bishop are confidential. Secretaries see that a note exists. The server leaves it out, so never rely on hiding it on screen.
+- An Elders Quorum or Relief Society presidency sees only its own leaders, members, lists and texts. The `presidencyOf(user.role)` check goes in every route that uses `appointments`, `schedules` or `messages`, with the filters in `server/presidency.ts`. Never show them that someone has met with the bishop. `tests/presidencies.test.ts` tries each route with someone else's id, so add new ones there.
+- Each text saves the presidency it belongs to in `organization`. A reply belongs to whoever texted that person last. Pass it to `sendText()`, and leave it null for the bishopric.
+- Text only people `whyNoText()` in `shared/texting.ts` allows, with two exceptions: someone who texted us can be answered (`whyNoReply()`), and someone who checked the box when booking gets texts about that appointment (`textsOk`). Never fill in consent for anyone. Changing a member's number clears it.
+- Importing a CSV (`shared/memberImport.ts`) never sets consent and never changes someone already listed. The page and the server both match people with `matchMembers()`, and columns we don't use stay in the browser.
+- While `TEXTING_TEST_NUMBERS` is set, the real site texts only those numbers and refuses the rest. Check `canText()` or `whyNotInTest()` in `server/twilio.ts`, not just `textingMode()`.
+- Send texts only through `server/texting.ts`. It refuses numbers that replied STOP, saves each text before sending it, and never sends one twice. Texts never say what an appointment is for.
+- Texts to a list go through `server/outreach.ts`, in batches the page asks for, or the job for lists that repeat. Keep the unique `recipient_id` on `text_messages`: it's what guarantees one text per person. Consent and STOP are checked again as each text goes, and lists only go between 9 AM and 8 PM.
+- A list can repeat every few months (`outreach_repeats`, `server/repeats.ts`). It saves a rule for who gets it, not names, and `whoGetsRepeat()` applies it each time. The job at `/api/cron/lists` makes an ordinary list and sends it through `sendBatch()`, so consent, STOP and hours are checked as usual. Moving `next_on` in the same statement is what stops a list being made twice. It waits while nobody has open times.
+- A booking link from a list (`/b/<token>`) shows a first name and the appointment type, and nothing else about the member.
+- Don't log request bodies or member details, and don't put real people's details in tests.
+
+## Callings
+
+- A `leaders` row belongs to one person. Replace someone with `release()` in `server/callings.ts`, which makes a new vacant row. Never put a new person's name or `memberId` on a filled row, or they get the last one's appointments, hours and calendar.
+- A vacant calling is named `VACANT` ("TBD"). Check with `isVacant()`.
+- `area` only sorts the list. `organization` gives a presidency's accounts access, and only the bishopric sets it.
+- `members.calling` isn't used. Read callings with `callingsByMember()`.
+- Menus for choosing a leader use `isWardLeader()`, so they leave out teachers and committee members.
+- Never save callings that are only being considered. Those stay in the Church's own system.
+
+## Leaders' calendars
+
+- `server/calendars.ts` syncs, `server/google.ts` talks to Google, `server/after.ts` runs work after the answer is sent. The site is right about appointments, and a leader's calendar is right about the rest of their life. Nothing changed in Google comes back.
+- Events say only what's in `shared/calendars.ts`. Never add a name, an appointment type, a note or a place. Read only when someone is busy, never what they're doing, and never show busy times to the public.
+- Change appointments through routes that call `appointmentChanged()`, which updates calendars too. Syncing compares instead of being told what changed, so a missed one catches up later.
+- Google's tokens are sealed with `server/seal.ts`, and a calendar link is saved only as a hash. Never log or return either.
+- Never let Google being slow or down stop a booking.
+
+## Database
+
+- Neon's HTTP driver has no transactions. When several writes must succeed together, use one SQL statement (see saving hours in `server/routes/schedules.ts`).
+- Never edit a migration that has been applied. Read generated SQL before running it, especially for drops and type changes.
+- Test migrations on a Neon branch before the real database. `db:migrate` refuses hosted databases without `-- --hosted`.
+
+## Interface
+
+- Pages use `components/ui`, not raw `<button>`, `<input>`, `<form>` or `<a>`. Lint enforces it.
+- Never underline links or buttons, even on hover. A link is a button:
+  - `ArrowLink` goes somewhere else: another site, a map, or another page ("Full calendar"). It's a ghost button with an up-right arrow. Don't add the arrow by hand.
+  - `ButtonLink` is for a page's main action (`primary`), or going back, calling and downloading (`ghost` or `secondary`, with an icon that says what it does). `to` is a page on this site, `href` is anything else.
+  - `ghost` and `ghostDanger` are for small actions beside an item, like Edit and Delete. Add `-ml-3` to line one up with the text above it.
+  - Put a link after a sentence, not inside it.
+- Use color tokens (`text-muted`, `bg-primary`), not hex values. `gold` is for navy backgrounds or decoration; use `gold-deep` for text on pale ones. `tests/contrast.test.ts` checks the pairs.
+- Pages fade in on their own: `src/index.css` animates every `<main>`, and `<Load>` fades in what it loads. Don't add page animations by hand. For anything else, use `motion-safe:animate-fade-in`.
+- Never show "Loading…" text. While data loads, show a skeleton the same shape as the real thing, built from `Skeleton`, `SkeletonBox`, `SkeletonText` and `SkeletonList`. When you change a layout, change its skeleton too.
+- Skeleton only what the data changes. Titles, descriptions, labels, headings and forms go outside `<Load>`, so they show at once and never move.
+- Use `Spinner`, centered, only when the shape isn't known yet, like a page that is still downloading.
+- Pages use `Page` or the portal's `Section`. Only something that works like an app, like the inbox, uses `FullPage`, which fills the screen edge to edge with no footer.
+- `/design` on the dev server shows every shared component. Add new ones there.
+- `src/lib/nav.ts` holds the member and leader menus. A new page goes there, or in another item's `also`.
+- Adding or editing anything opens a side panel, never a form in the page. Use `add` on the portal's `Section`, `edit` on `ListItem`, `PanelCard` for a card that looks like a `LinkCard`, or `PanelButton` anywhere else, with a `Form` inside. The form puts Cancel and its save button in a bar fixed to the bottom, closes the panel once it saves, and asks before discarding changes. Lay fields out in one column. Only a page that is nothing but a form, like the survey, shows it on the page.
+- `SidePanel` also shows details, like a day on the calendar. Anything that opens a layer of its own inside one needs `useDropdownContainer()`, or it ends up behind the panel.
+- `/calendar` and `/portal/calendar` are the same `Calendar` component, which works like Google Calendar. The public one leaves out `onDraw` and `onMove`, so it's only for looking. On phones the ward's bar is left out (`hideWardBar`), the toolbar is one row of icons (`phoneIconClass`), the title opens a month, and swiping changes the days. The views are in `src/components/calendar/`, drawing and dragging in `src/lib/useCalendarDrag.ts`, and the time math in `src/lib/calendarGrid.ts`. A finger has to hold before it drags, so swiping still scrolls.
+- Booking asks one question at a time (`TimePicker`, `BookingSteps`): what for, who with, a day in a month, a time, then details. `nextStep()` in `src/lib/timeChoice.ts` decides what's next, and `useTimeChoice()` keeps the choice in the browser's history so Back works, and out of the address.
+- Drop-downs: `Select` for a few choices, `MultiSelect` for filtering by several of them, `Combobox` for a list worth searching, `SearchMenu` for a button that opens a searchable list and saves the choice right away, with optional details on hover, `SuggestField` for text with suggestions, `DropdownMenu` for actions. Never a native `<select>`. Import them from `components/ui/dropdowns`, and only on pages that `App.tsx` loads lazily, because they're a big download. Load those with `lazyPage()`, never React's `lazy`: it reloads a tab left open from before a deployment, whose files are gone.
+- Icons come from `lucide-react`. An icon-only button needs an `aria-label`.
+- Anything that deletes uses `ConfirmButton` and names what will be deleted.
+- Dates are `YYYY-MM-DD` strings in Mountain Time. Format them with `src/lib/dates.ts`; don't call `new Date('2027-01-05')`.
+- `vercel.json` sets a strict Content-Security-Policy. Inline styles, scripts and outside images are blocked. `npm run build && npm run preview` applies the same headers.

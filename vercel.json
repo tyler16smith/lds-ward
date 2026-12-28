@@ -1,0 +1,62 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "redirects": [
+    { "source": "/calendar", "destination": "/provo-ysa-172/calendar", "permanent": false },
+    { "source": "/appt", "destination": "/provo-ysa-172/appt", "permanent": false },
+    { "source": "/appt/change", "destination": "/provo-ysa-172/appt/change", "permanent": false },
+    { "source": "/b/:token", "destination": "/provo-ysa-172/b/:token", "permanent": false },
+    { "source": "/sunday", "destination": "/provo-ysa-172/sunday", "permanent": false },
+    { "source": "/sacrament", "destination": "/provo-ysa-172/sacrament", "permanent": false },
+    { "source": "/activities", "destination": "/provo-ysa-172/activities", "permanent": false },
+    { "source": "/birthdays", "destination": "/provo-ysa-172/birthdays", "permanent": false },
+    { "source": "/callings", "destination": "/provo-ysa-172/callings", "permanent": false },
+    { "source": "/survey", "destination": "/provo-ysa-172/survey", "permanent": false },
+    { "source": "/prayer", "destination": "/provo-ysa-172/prayer", "permanent": false },
+    { "source": "/datenight", "destination": "/provo-ysa-172/datenight", "permanent": false },
+    { "source": "/photos", "destination": "/provo-ysa-172/photos", "permanent": false },
+    { "source": "/rideshare", "destination": "/provo-ysa-172/rideshare", "permanent": false },
+    { "source": "/hegroups", "destination": "/provo-ysa-172/hegroups", "permanent": false },
+    { "source": "/flashcards", "destination": "/provo-ysa-172/flashcards", "permanent": false },
+    { "source": "/musical", "destination": "/provo-ysa-172/musical", "permanent": false },
+    { "source": "/rsvp", "destination": "/provo-ysa-172/rsvp", "permanent": false },
+    { "source": "/welcome", "destination": "/provo-ysa-172/welcome", "permanent": false },
+    { "source": "/terms", "destination": "/provo-ysa-172/terms", "permanent": false },
+    { "source": "/privacy", "destination": "/provo-ysa-172/privacy", "permanent": false },
+    { "source": "/portal", "destination": "/provo-ysa-172/portal", "permanent": false },
+    { "source": "/portal/:section", "destination": "/provo-ysa-172/portal/:section", "permanent": false },
+    { "source": "/manifest.webmanifest", "destination": "/api/wards/provo-ysa-172/manifest.webmanifest", "permanent": false }
+  ],
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/start", "destination": "/index.html" },
+    { "source": "/((?!api/|assets/).*)", "destination": "/ward.html" }
+  ],
+  "crons": [
+    { "path": "/api/cron/daily", "schedule": "0 12 * * *" },
+    { "path": "/api/cron/lists", "schedule": "0 18 * * *" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" }
+      ]
+    },
+    {
+      "source": "/b/(.*)",
+      "headers": [{ "key": "Referrer-Policy", "value": "no-referrer" }]
+    },
+    {
+      "source": "/:ward/b/(.*)",
+      "headers": [{ "key": "Referrer-Policy", "value": "no-referrer" }]
+    }
+  ]
+}

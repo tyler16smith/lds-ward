@@ -1,0 +1,21 @@
+logs
+*.log
+npm-debug.log*
+node_modules
+dist
+dist-ssr
+*.local
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+.env
+uploads
+.claude/settings.local.json
+backups
+# These belong to their photographers, so they can't be published (see README). Deploys from GitHub don't have them.
+public/byu-sign.webp
+public/temple.webp
+# Notes that shouldn't be public. Git doesn't back these up.
+private-notes
+.vercel

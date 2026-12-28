@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "typescript", "oxc", "jsx-a11y"],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    "typescript/no-explicit-any": "error",
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "jsx-a11y/role-has-required-aria-props": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/pages/**", "src/components/*.tsx"],
+      "rules": {
+        "react/forbid-elements": [
+          "error",
+          {
+            "forbid": [
+              { "element": "button", "message": "Use Button from components/ui." },
+              { "element": "input", "message": "Use TextField or Checkbox from components/ui." },
+              { "element": "select", "message": "Use Select from components/ui." },
+              { "element": "textarea", "message": "Use TextArea from components/ui." },
+              { "element": "form", "message": "Use Form from components/ui." },
+              { "element": "a", "message": "Use ArrowLink or ButtonLink from components/ui." }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

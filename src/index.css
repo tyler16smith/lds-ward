@@ -1,0 +1,117 @@
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Source+Sans+3:wght@400;600;700&display=swap');
+@import 'tailwindcss';
+
+/* Every color on the site is named here. tests/contrast.test.ts checks the pairs we rely on. */
+@theme {
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-sans: 'Source Sans 3', ui-sans-serif, system-ui, sans-serif;
+
+  /* Text */
+  --color-ink: #18181b;
+  --color-muted: #5f636b;
+
+  /* The texts on the front page, which look like the ones on an iPhone */
+  --font-system: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --color-send: #3a84f7;
+
+  /* Surfaces, from back to front: canvas, then white cards, then subtle fills inside them */
+  --color-canvas: #fcfcfb;
+  --color-subtle: #f0f0ee;
+  /* Hairlines around cards and between rows. Decoration only. */
+  --color-edge: #e4e4e1;
+  /* White cards, in dark mode: `bg-white dark:bg-surface` */
+  --color-surface: #14171d;
+  /* Around fields. Light on purpose, since a label above each one says where it is. */
+  --color-field: #d6d6d2;
+  /* Edges people need to see to use something, like an empty checkbox */
+  --color-line: #85858d;
+
+  /* Buttons, links, and whatever is selected */
+  --color-primary: #1e3348;
+  --color-danger: #a4262c;
+
+  /* Ward colors */
+  --color-navy: #1e3348;
+  --color-pine: #2f5d50;
+  /* Decoration, or text on navy. Too light for text on a pale background: use gold-deep. */
+  --color-gold: #c4a15a;
+  --color-gold-deep: #7d5c17;
+
+  /* Corners */
+  --radius-control: 0.75rem;
+  --radius-field: 0.75rem;
+  --radius-card: 1rem;
+
+  --color-org-institute: #3d4f7c;
+  --color-org-activities: #8a4b2f;
+  --color-org-temple: #5c4a32;
+  --color-org-churchwide: #3f3f46;
+  --color-org-quorum: #355c7d;
+
+  /* How pages, and content that loads later, appear */
+  --animate-fade-in: fade-in 200ms ease-out;
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  /* Only the front page has a dark mode, which follows the device. It marks itself with `data-dark-mode`. */
+  @media (prefers-color-scheme: dark) {
+    :root:has([data-dark-mode]) {
+      color-scheme: dark;
+      --color-ink: #f1f1ef;
+      --color-muted: #a0a5ae;
+      --color-canvas: #0b0d11;
+      --color-subtle: #1d2128;
+      --color-edge: #2a2f37;
+      --color-field: #3a404a;
+      --color-line: #7d838d;
+      --color-primary: #2f6bd0;
+      --color-danger: #f08a8e;
+      --color-navy: #16273a;
+      --color-pine: #6fb7a2;
+      --color-gold-deep: #c4a15a;
+    }
+  }
+
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+  }
+
+  /* Every page fades in when it opens, unless the person's device asks for less motion. */
+  @media (prefers-reduced-motion: no-preference) {
+    main {
+      animation: var(--animate-fade-in);
+    }
+  }
+
+  section[id] {
+    scroll-margin-top: 3.75rem;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  .bg-navy :focus-visible {
+    outline-color: var(--color-gold);
+  }
+}

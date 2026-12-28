@@ -1,0 +1,158 @@
+import { ConfirmButton, Form, List, ListItem, Load, Skeleton, SkeletonList, TextField } from '../../components/ui'
+import { Select } from '../../components/ui/dropdowns'
+import { api, type Response } from '../../lib/api'
+import { read } from '../../lib/forms'
+import { useApi } from '../../lib/useApi'
+import { isWardLeader } from '../../../shared/callings.ts'
+import { ROLE_LABELS, ROLES, type Role } from '../../../shared/permissions.ts'
+import Section from './Section'
+
+type Account = Response<'GET /api/portal/accounts'>[number]
+
+const roleOptions = ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }))
+/** Which leader an account belongs to, so their own appointments can go on their calendar. */
+function LeaderField({ value }: { value?: number | null }) {
+  const { data = [] } = useApi('GET /api/portal/leaders')
+  const options = [
+    { value: '', label: 'Not a leader with appointments' },
+    ...data.filter(isWardLeader).map((l) => ({ value: l.id, label: `${l.name}, ${l.calling}` })),
+  ]
+  // Starts over once the names arrive, because the field keeps whatever it first had.
+  return (
+    <Select
+      key={data.length}
+      label="Which leader they are"
+      name="leaderId"
+      options={options}
+      defaultValue={value ?? ''}
+      hint="Lets them put that leader’s appointments on their own calendar."
+    />
+  )
+}
+
+const passwordHint = 'At least 12 characters. Share it privately. They choose their own when they sign in.'
+
+function NewAccount({ onDone }: { onDone: () => void }) {
+  return (
+    <Form
+      submitLabel="Add account"
+      onSave={async (form) => {
+        const { text, choice, number } = read(form)
+        await api('POST /api/portal/accounts', {
+          body: {
+            name: text('name'),
+            email: text('email'),
+            role: choice<Role>('role'),
+            password: text('password'),
+            leaderId: number('leaderId'),
+          },
+        })
+        onDone()
+      }}
+    >
+      <TextField label="Name" name="name" required />
+      <TextField label="Email" name="email" type="email" autoComplete="off" required />
+      <Select label="Role" name="role" options={roleOptions} defaultValue="activities" />
+      <TextField
+        label="Temporary password"
+        name="password"
+        minLength={12}
+        autoComplete="off"
+        required
+        hint={passwordHint}
+      />
+      <LeaderField />
+    </Form>
+  )
+}
+
+function EditAccount({
+  account,
+  isMe,
+  onDone,
+}: {
+  account: Account
+  isMe: boolean
+  onDone: () => void
+}) {
+  return (
+    <Form
+      submitLabel="Save account"
+      onSave={async (form) => {
+        const { text, choice, number } = read(form)
+        const leaderId = number('leaderId')
+        await api('PUT /api/portal/accounts/:id', {
+          id: account.id,
+          body: isMe
+            ? { name: text('name'), leaderId }
+            : { name: text('name'), role: choice<Role>('role'), password: text('password') || undefined, leaderId },
+        })
+        onDone()
+      }}
+    >
+      <TextField label="Name" name="name" defaultValue={account.name} required />
+      <LeaderField value={account.leaderId} />
+      {!isMe && (
+        <>
+          <Select label="Role" name="role" options={roleOptions} defaultValue={account.role} />
+          <TextField
+            label="New temporary password"
+            name="password"
+            minLength={12}
+            autoComplete="off"
+            hint={`Only if they’re locked out. ${passwordHint}`}
+          />
+        </>
+      )}
+    </Form>
+  )
+}
+
+export default function Accounts({ userId }: { userId: number }) {
+  const request = useApi('GET /api/portal/accounts')
+  const { reload } = request
+  return (
+    <Section
+      title="Portal accounts"
+      intro="Give each leader their own account, and remove it when they’re released."
+      add={{ label: 'Add account', form: <NewAccount onDone={reload} /> }}
+    >
+      <Load request={request} skeleton={<SkeletonList actions={<Skeleton className="w-24" />} />}>
+        {(accounts) => (
+          <List>
+            {accounts.map((account) => (
+              <ListItem
+                key={account.id}
+                title={account.id === userId ? `${account.name} (you)` : account.name}
+                detail={[
+                  account.email,
+                  ROLE_LABELS[account.role],
+                  account.mustChangePassword && 'Hasn’t chosen a password yet',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                edit={{
+                  title: `Edit ${account.name}’s account`,
+                  form: <EditAccount account={account} isMe={account.id === userId} onDone={reload} />,
+                }}
+                actions={
+                  account.id !== userId && (
+                    <ConfirmButton
+                      label="Remove"
+                      title={`Remove ${account.name}’s account?`}
+                      detail="They’re signed out right away and can’t sign in again."
+                      onConfirm={async () => {
+                        await api('DELETE /api/portal/accounts/:id', { id: account.id })
+                        reload()
+                      }}
+                    />
+                  )
+                }
+              />
+            ))}
+          </List>
+        )}
+      </Load>
+    </Section>
+  )
+}
