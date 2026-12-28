@@ -7,11 +7,18 @@ import type { SessionUser } from '../shared/contract.ts'
 import { db } from './db.ts'
 import { only } from './http.ts'
 import { portalUsers, sessions, wards } from './schema.ts'
+import { inWard, type Ward } from './ward.ts'
 
 const COOKIE = 'ward_session'
 const SESSION_MS = 14 * 24 * 60 * 60 * 1000
 // Compared when the email is unknown, so the reply takes as long as a wrong password.
 const NO_USER_HASH = bcrypt.hashSync(nanoid(), 10)
+
+/** Saved in place of a password's hash. No password matches it. */
+const NO_PASSWORD = '!'
+
+/** The Google account of whoever runs the site. It can open every ward's portal. */
+const siteOwner = () => process.env.SITE_OWNER_EMAIL?.trim().toLowerCase() || null
 
 export const accountColumns = {
   id: portalUsers.id,
@@ -51,11 +58,11 @@ export async function userById(id: number): Promise<SessionUser> {
 }
 
 /** Signs someone in on this browser. Only after checking who they are. */
-export async function startSession(c: Context, userId: number) {
+export async function startSession(c: Context, userId: number, ownerEmail: string | null = null) {
   const id = nanoid(32)
   const expiresAt = new Date(Date.now() + SESSION_MS)
   await db.delete(sessions).where(lt(sessions.expiresAt, new Date()))
-  await db.insert(sessions).values({ id, userId, expiresAt })
+  await db.insert(sessions).values({ id, userId, ownerEmail, expiresAt })
   setCookie(c, COOKIE, id, {
     httpOnly: true,
     sameSite: 'Lax',
@@ -71,17 +78,72 @@ export async function logout(c: Context) {
   deleteCookie(c, COOKIE, { path: '/' })
 }
 
-export async function currentUser(c: Context): Promise<SessionUser | null> {
-  const id = getCookie(c, COOKIE)
-  if (!id) return null
+/**
+ * The owner's account in this ward: their own if its bishopric gave them one, or else one we make. What
+ * someone writes belongs to an account in the same ward, so one account can't cover them all.
+ */
+async function ownerAccount(email: string, ward: Pick<Ward, 'id'>) {
+  const [own] = await db
+    .select({ id: portalUsers.id })
+    .from(portalUsers)
+    .where(inWard(portalUsers, ward, eq(portalUsers.email, email), eq(portalUsers.role, 'bishopric')))
+  if (own) return own.id
+  const made = { name: 'Site owner', role: 'site_owner' as const, passwordHash: NO_PASSWORD }
+  const rows = await db
+    .insert(portalUsers)
+    // Not a real address, so nobody can sign in with it or already have it.
+    .values({ ...made, wardId: ward.id, email: `site-owner:${ward.id}` })
+    .onConflictDoUpdate({ target: portalUsers.email, set: made })
+    .returning({ id: portalUsers.id })
+  return only(rows).id
+}
+
+/** Signs in whoever Google says this is. `ward` is where they started. Null if they have no account. */
+export async function loginWithGoogle(c: Context, email: string, ward: Ward): Promise<{ ward: string } | null> {
+  if (email === siteOwner()) {
+    await startSession(c, await ownerAccount(email, ward), email)
+    return { ward: ward.slug }
+  }
   const [user] = await db
     .select(userColumns)
+    .from(portalUsers)
+    .innerJoin(wards, eq(wards.id, portalUsers.wardId))
+    .where(eq(portalUsers.email, email))
+  if (!user) return null
+  if (user.mustChangePassword) {
+    // Whoever made the account knows its temporary password. Google has shown whose it is, so end that password.
+    await db
+      .update(portalUsers)
+      .set({ passwordHash: NO_PASSWORD, mustChangePassword: false })
+      .where(eq(portalUsers.id, user.id))
+    await db.delete(sessions).where(eq(sessions.userId, user.id))
+  }
+  await startSession(c, user.id)
+  return { ward: user.ward }
+}
+
+export const hasSession = (c: Context) => Boolean(getCookie(c, COOKIE))
+
+/** Who is signed in. Name the ward the request is for, so the site's owner gets their account in it. */
+export async function currentUser(c: Context, ward?: Pick<Ward, 'id'>): Promise<SessionUser | null> {
+  const id = getCookie(c, COOKIE)
+  if (!id) return null
+  const [found] = await db
+    .select({ ...userColumns, ownerEmail: sessions.ownerEmail })
     .from(sessions)
     .innerJoin(portalUsers, eq(portalUsers.id, sessions.userId))
     .innerJoin(wards, eq(wards.id, portalUsers.wardId))
     .where(and(eq(sessions.id, id), gt(sessions.expiresAt, new Date())))
     .limit(1)
-  return user ?? null
+  if (!found) return null
+  const { ownerEmail, ...user } = found
+  if (ownerEmail === null) return user
+  // Changing the setting ends the old owner's sessions.
+  if (ownerEmail !== siteOwner()) return null
+  if (!ward || ward.id === user.wardId) return { ...user, mustChangePassword: false }
+  const userId = await ownerAccount(ownerEmail, ward)
+  await db.update(sessions).set({ userId }).where(eq(sessions.id, id))
+  return { ...(await userById(userId)), mustChangePassword: false }
 }
 
 /** Returns false if the current password is wrong. Signs out every other device. */

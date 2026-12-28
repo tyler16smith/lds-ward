@@ -140,9 +140,11 @@ function useScrollToTop() {
 
 /** A leader in another ward is nobody here, so this ward's pages treat them like anyone else. */
 function useWardSession() {
-  const session = useApi('GET /api/portal/me')
+  const session = useApi('GET /api/portal/me', { query: wardSlug ? { ward: wardSlug } : {} })
   const elsewhere = session.data?.user && session.data.user.ward !== wardSlug
-  return elsewhere ? { ...session, data: { user: null }, last: { user: null } } : session
+  if (!elsewhere || !session.data) return session
+  const nobody = { ...session.data, user: null }
+  return { ...session, data: nobody, last: nobody }
 }
 
 /** When a ward's address changed, moves an old link to the same page at the new one. */

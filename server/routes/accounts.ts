@@ -1,20 +1,50 @@
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, ne } from 'drizzle-orm'
 import type { Hono } from 'hono'
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { accountInput, accountUpdateInput, loginInput, newWardInput, passwordInput } from '../../shared/inputs.ts'
 import { presidencyOf, type Role } from '../../shared/permissions.ts'
+import type { SignInProblem } from '../../shared/signIn.ts'
 import { sayTime, wardInstant, wardToday } from '../../shared/time.ts'
-import { accountColumns, changePassword, currentUser, hashPassword, login, logout, startSession, userById } from '../auth.ts'
+import {
+  accountColumns,
+  changePassword,
+  currentUser,
+  hashPassword,
+  hasSession,
+  login,
+  loginWithGoogle,
+  logout,
+  startSession,
+  userById,
+} from '../auth.ts'
 import { after } from '../after.ts'
 import { disconnectGoogle, pushAppointments } from '../calendars.ts'
 import { db } from '../db.ts'
-import { badRequest, changes, conflict, only, unauthorized } from '../http.ts'
+import { finishSignIn, googleMode, signInPage } from '../google.ts'
+import { badRequest, changes, conflict, only, unauthorized, unavailable } from '../http.ts'
 import { addWard, semesterOf, welcomeLetter } from '../new-ward.ts'
 import { clearLimit, clientAddress, limit, LOGIN_ADDRESS_LIMIT, LOGIN_LIMIT, NEW_WARD_LIMIT, purgeLimits } from '../rate-limit.ts'
-import { leaderRoute, siteRoute } from '../route.ts'
+import { leaderRoute, rawRoute, siteRoute } from '../route.ts'
 import { leaders, portalUsers, sessions } from '../schema.ts'
-import { inWard, type Ward } from '../ward.ts'
+import { seal, unseal } from '../seal.ts'
+import { inWard, wardAt, type Ward } from '../ward.ts'
 
 const ok = { ok: true } as const
+
+/** Remembers, while someone is on Google's page, that they started here and in which ward. */
+const FLOW_COOKIE = 'ward_sign_in'
+const FLOW_PATH = '/api/portal/google'
+const FLOW_MINUTES = 10
+const FLOW = 'google-sign-in'
+type Flow = { state: string; verifier: string; ward: string; until: number }
+
+const canUseGoogle = () => googleMode() === 'on'
+function mustHaveGoogle() {
+  if (!canUseGoogle()) throw unavailable('Signing in with Google isn’t set up for this site yet.')
+}
+
+/** The site owner's account isn't the ward's to change. */
+const wardsOwn = ne(portalUsers.role, 'site_owner')
 
 /**
  * An account can only be one of its own ward's leaders. A presidency's can only be one of that presidency's,
@@ -78,7 +108,46 @@ export function registerAccountRoutes(app: Hono) {
     return ok
   })
 
-  siteRoute(app, 'GET /api/portal/me', {}, async ({ c }) => ({ user: await currentUser(c) }))
+  siteRoute(app, 'GET /api/portal/me', {}, async ({ c }) => {
+    const slug = c.req.query('ward')
+    const ward = slug && hasSession(c) ? await wardAt(slug) : undefined
+    return { user: await currentUser(c, ward), googleSignIn: canUseGoogle() }
+  })
+
+  rawRoute(app, 'GET /api/portal/google', 'Nothing. It only leads to Google', mustHaveGoogle, async (c) => {
+    const ward = await wardAt(c.req.query('ward') ?? '')
+    const { url, ...flow } = signInPage()
+    const until = Date.now() + FLOW_MINUTES * 60 * 1000
+    setCookie(c, FLOW_COOKIE, seal(FLOW, { ...flow, ward: ward.slug, until } satisfies Flow), {
+      httpOnly: true,
+      sameSite: 'Lax',
+      path: FLOW_PATH,
+      maxAge: FLOW_MINUTES * 60,
+      secure: process.env.VERCEL === '1' || process.env.NODE_ENV === 'production',
+    })
+    return c.redirect(url)
+  })
+
+  // Google sends the leader's browser back here.
+  rawRoute(app, 'GET /api/portal/google/callback', 'A sealed state, and Google', mustHaveGoogle, async (c) => {
+    const cookie = getCookie(c, FLOW_COOKIE)
+    deleteCookie(c, FLOW_COOKIE, { path: FLOW_PATH })
+    const flow = cookie ? unseal<Flow>(FLOW, cookie) : null
+    const back = (problem: SignInProblem) => c.redirect(`${flow ? `/${flow.ward}` : ''}/portal?google=${problem}`)
+    const { code, state, error } = c.req.query()
+    // Only the browser that started this can finish it, or a link could sign someone in to another person's account.
+    if (!flow || flow.until < Date.now() || !state || state !== flow.state) return back('failed')
+    if (error || !code) return back(error === 'access_denied' ? 'declined' : 'failed')
+    await limit('google-login', clientAddress(c), LOGIN_ADDRESS_LIMIT)
+    try {
+      const email = await finishSignIn(code, flow.verifier)
+      const user = email && (await loginWithGoogle(c, email, await wardAt(flow.ward)))
+      return user ? c.redirect(`/${user.ward}/portal`) : back('no-account')
+    } catch (err) {
+      console.error(`Signing in with Google failed: ${err instanceof Error ? err.name : 'unknown error'}`)
+      return back('failed')
+    }
+  })
 
   leaderRoute(app, 'POST /api/portal/password', 'signed-in', { input: passwordInput }, async ({ c, body, user }) => {
     await limit('password', String(user.id), LOGIN_LIMIT)
@@ -129,7 +198,7 @@ export function registerAccountRoutes(app: Hono) {
         await db
           .update(portalUsers)
           .set(changes(values))
-          .where(inWard(portalUsers, ward, eq(portalUsers.id, id)))
+          .where(inWard(portalUsers, ward, eq(portalUsers.id, id), wardsOwn))
           .returning({ id: portalUsers.id }),
       )
       if (password) await db.delete(sessions).where(eq(sessions.userId, id))
@@ -141,7 +210,9 @@ export function registerAccountRoutes(app: Hono) {
 
   leaderRoute(app, 'DELETE /api/portal/accounts/:id', 'accounts', {}, async ({ id, user, ward }) => {
     if (id === user.id) throw badRequest('You can’t remove your own account.')
-    only(await db.select({ id: portalUsers.id }).from(portalUsers).where(inWard(portalUsers, ward, eq(portalUsers.id, id))))
+    only(
+      await db.select({ id: portalUsers.id }).from(portalUsers).where(inWard(portalUsers, ward, eq(portalUsers.id, id), wardsOwn)),
+    )
     // While we still can. Otherwise our calendar would stay in their Google account, never changing.
     await disconnectGoogle(id)
     only(await db.delete(portalUsers).where(inWard(portalUsers, ward, eq(portalUsers.id, id))).returning({ id: portalUsers.id }))

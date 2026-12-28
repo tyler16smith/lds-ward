@@ -28,7 +28,9 @@ export const PERMISSIONS = [
 export type Permission = (typeof PERMISSIONS)[number]
 
 export const ROLES = ['bishopric', 'secretary', 'clerk', 'activities', ...ORGANIZATIONS] as const
-export type Role = (typeof ROLES)[number]
+export type WardRole = (typeof ROLES)[number]
+/** ROLES are the ones a ward can give out. `site_owner` is whoever runs the site, and only signing in with Google gives it. */
+export type Role = WardRole | 'site_owner'
 
 export const ROLE_LABELS: Record<Role, string> = {
   bishopric: 'Bishopric',
@@ -37,6 +39,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   activities: 'Activities and committees',
   elders_quorum: 'Elders Quorum presidency',
   relief_society: 'Relief Society presidency',
+  site_owner: 'Runs this site',
 }
 
 // A presidency works only with its own leaders, members and texts. Every route here checks presidencyOf().
@@ -70,6 +73,8 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   activities: ['announcements', 'events', 'photos', 'signups'],
   elders_quorum: PRESIDENCY,
   relief_society: PRESIDENCY,
+  // Notes to a ward's bishop are for that ward's bishopric.
+  site_owner: PERMISSIONS.filter((permission) => permission !== 'appointment_notes'),
 }
 
 export function can(role: Role, permission: Permission) {

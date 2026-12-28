@@ -59,6 +59,8 @@ describe('who can call what', () => {
       { key: 'GET /api/wards/:ward/calendar.ics', protectedBy: 'Nothing. It’s the public calendar' },
       { key: 'GET /api/calendar/ward.ics', protectedBy: 'Nothing. It’s the public calendar' },
       { key: 'GET /api/wards/:ward/manifest.webmanifest', protectedBy: 'Nothing. It’s the ward’s name' },
+      { key: 'GET /api/portal/google', protectedBy: 'Nothing. It only leads to Google' },
+      { key: 'GET /api/portal/google/callback', protectedBy: 'A sealed state, and Google' },
       { key: 'GET /api/calendar/google/callback', protectedBy: 'The signed-in leader and a sealed state' },
       { key: 'GET /api/calendar/feed/:token', protectedBy: 'The token, rate limited' },
       { key: 'POST /api/twilio/inbound', protectedBy: 'Twilio’s signature' },
