@@ -56,7 +56,10 @@ type ChoiceProps = { label: string } & Omit<ComponentProps<'input'>, 'type'>
 
 export function Checkbox({ label, className = '', ...props }: ChoiceProps) {
   return (
-    <label className={`flex min-h-11 items-start gap-2.5 py-2.5 ${className}`}>
+    // The hover background reaches past the box on both sides, so the box still lines up with the fields around it.
+    <label
+      className={`-mx-3 flex min-h-11 items-start gap-2.5 rounded-control px-3 py-2.5 transition-colors has-enabled:hover:bg-subtle ${className}`}
+    >
       {/* Centers the box on the label's first line, however many lines there are. */}
       <span className="relative mt-[calc((1lh-1.25rem)/2)] flex shrink-0">
         <input
