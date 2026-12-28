@@ -20,6 +20,7 @@ export default defineConfig({
       GOOGLE_CLIENT_ID: '',
       GOOGLE_CLIENT_SECRET: '',
       CONNECTION_ENCRYPTION_KEY: '',
+      SITE_OWNER_EMAIL: '',
     },
   },
 })

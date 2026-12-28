@@ -148,7 +148,13 @@ export function leaderMenu({ role, texting }: { role: Role; texting: boolean }):
   return leaderGroups
     .map(({ title, items }) => ({
       title,
-      items: items.filter((item) => (texting || !item.texting) && (!item.needs || item.needs.some((permission) => can(role, permission)))),
+      items: items.filter(
+        (item) =>
+          (texting || !item.texting) &&
+          // They only ever sign in with Google.
+          !(role === 'site_owner' && item.to === '/portal/password') &&
+          (!item.needs || item.needs.some((permission) => can(role, permission))),
+      ),
     }))
     .filter((group) => group.items.length > 0)
 }

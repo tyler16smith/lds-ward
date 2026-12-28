@@ -62,6 +62,10 @@ export function PrivacyPage() {
           executive secretaries, and only the bishopric can read the notes people write. Elders Quorum and Relief Society
           presidencies can see bookings with their own presidency, and the names of members in their organization.
         </p>
+        <p>
+          Tyler Smith can also open the ward’s portal, to run the site and help leaders. The portal doesn’t show Tyler the
+          notes people write, unless the ward has made Tyler part of its bishopric there.
+        </p>
         {texting && (
           <>
         <h2 className="text-2xl">Text messages</h2>
@@ -81,6 +85,8 @@ export function PrivacyPage() {
         </p>
           </>
         )}
+        <h2 className="text-2xl">Signing in with Google</h2>
+        <p>Ward leaders can sign in with Google instead of a password. We ask Google only for the account’s email.</p>
         <h2 className="text-2xl">Leaders’ calendars</h2>
         <p>
           Ward leaders can choose to connect Google Calendar or subscribe with a private link. Their calendar shows “Ward
@@ -91,7 +97,7 @@ export function PrivacyPage() {
         <h2 className="text-2xl">Cookies and abuse protection</h2>
         <p>
           The site sets one cookie, which keeps ward leaders signed in, and another for a few minutes while a leader
-          connects Google Calendar. To stop spam and password guessing, it briefly
+          signs in with Google or connects Google Calendar. To stop spam and password guessing, it briefly
           counts requests using a scrambled form of the sender’s network address.
         </p>
         <p>Contact ward leadership to correct or remove your information.</p>

@@ -30,7 +30,7 @@ export const OLD_PAGES = [
  * what they point to, and the rest are called by a service.
  */
 const SITE_PATHS =
-  /^\/api\/(health|wards|uploads\/.*|twilio\/.*|cron\/.*|calendar\/(ward\.ics|google\/callback|feed\/.*)|portal\/(login|logout|me|password))$/
+  /^\/api\/(health|wards|uploads\/.*|twilio\/.*|cron\/.*|calendar\/(ward\.ics|google\/callback|feed\/.*)|portal\/(login|logout|me|password|google(\/callback)?))$/
 
 export const isSitePath = (path: string) => SITE_PATHS.test(path.split('?')[0])
 

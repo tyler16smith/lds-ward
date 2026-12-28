@@ -152,7 +152,7 @@ const stillAhead = (ward: Ward, id: number) =>
   inWard(appointments, ward, eq(appointments.id, id), eq(appointments.status, 'booked'), gt(appointments.startsAt, new Date()))
 
 async function canSee(c: Context, ward: Pick<Ward, 'id'>, permission: 'photos' | 'members' | 'signups') {
-  const user = await currentUser(c)
+  const user = await currentUser(c, ward)
   return Boolean(user && user.wardId === ward.id && !user.mustChangePassword && can(user.role, permission))
 }
 

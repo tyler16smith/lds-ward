@@ -4,7 +4,7 @@ import { api, type Response } from '../../lib/api'
 import { read } from '../../lib/forms'
 import { useApi } from '../../lib/useApi'
 import { isWardLeader } from '../../../shared/callings.ts'
-import { ROLE_LABELS, ROLES, type Role } from '../../../shared/permissions.ts'
+import { ROLE_LABELS, ROLES, type WardRole } from '../../../shared/permissions.ts'
 import Section from './Section'
 
 type Account = Response<'GET /api/portal/accounts'>[number]
@@ -30,7 +30,7 @@ function LeaderField({ value }: { value?: number | null }) {
   )
 }
 
-const passwordHint = 'At least 12 characters. Share it privately. They choose their own when they sign in.'
+const passwordHint = 'At least 12 characters. Share it privately. They choose their own when they sign in, unless they use Google.'
 
 function NewAccount({ onDone }: { onDone: () => void }) {
   return (
@@ -42,7 +42,7 @@ function NewAccount({ onDone }: { onDone: () => void }) {
           body: {
             name: text('name'),
             email: text('email'),
-            role: choice<Role>('role'),
+            role: choice<WardRole>('role'),
             password: text('password'),
             leaderId: number('leaderId'),
           },
@@ -85,7 +85,7 @@ function EditAccount({
           id: account.id,
           body: isMe
             ? { name: text('name'), leaderId }
-            : { name: text('name'), role: choice<Role>('role'), password: text('password') || undefined, leaderId },
+            : { name: text('name'), role: choice<WardRole>('role'), password: text('password') || undefined, leaderId },
         })
         onDone()
       }}
@@ -125,18 +125,18 @@ export default function Accounts({ userId }: { userId: number }) {
                 key={account.id}
                 title={account.id === userId ? `${account.name} (you)` : account.name}
                 detail={[
-                  account.email,
+                  account.role !== 'site_owner' && account.email,
                   ROLE_LABELS[account.role],
                   account.mustChangePassword && 'Hasn’t chosen a password yet',
                 ]
                   .filter(Boolean)
                   .join(' · ')}
-                edit={{
+                edit={account.role === 'site_owner' ? undefined : {
                   title: `Edit ${account.name}’s account`,
                   form: <EditAccount account={account} isMe={account.id === userId} onDone={reload} />,
                 }}
                 actions={
-                  account.id !== userId && (
+                  account.id !== userId && account.role !== 'site_owner' && (
                     <ConfirmButton
                       label="Remove"
                       title={`Remove ${account.name}’s account?`}

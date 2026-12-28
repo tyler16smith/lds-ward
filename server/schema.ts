@@ -460,6 +460,8 @@ export const sessions = pgTable('sessions', {
   userId: integer('user_id')
     .notNull()
     .references(() => portalUsers.id, { onDelete: 'cascade' }),
+  // Set only when the site's owner signed in with Google. The session then works in every ward.
+  ownerEmail: text('owner_email'),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 })
 

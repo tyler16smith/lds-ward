@@ -100,7 +100,7 @@ export function leaderRoute<K extends ApiKey, S extends z.ZodType<unknown, Body<
   const { method, path } = split(key)
   routes.push({ key, access })
   const handle = async (c: Context, asked?: Ward) => {
-    const user = await currentUser(c)
+    const user = await currentUser(c, asked)
     if (!user) throw unauthorized('Please sign in.')
     const ward = asked ?? (await wardById(user.wardId))
     // Before anything about their role, which only counts in their own ward.

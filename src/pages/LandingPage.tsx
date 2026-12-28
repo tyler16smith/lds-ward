@@ -254,7 +254,7 @@ export default function LandingPage() {
           <div className="mx-auto grid max-w-6xl gap-10 px-4 py-16 lg:grid-cols-[2fr_3fr] lg:gap-16 lg:px-8 lg:py-20">
             <div>
               <h2 className="text-3xl text-balance md:text-4xl">Private things stay private</h2>
-              <p className="mt-3 text-white/80">Each ward’s information is its own. Another ward’s leaders can’t sign in to yours.</p>
+              <p className="mt-3 text-white/80">Each ward’s information is its own. Another ward’s leaders can’t sign in to yours. Tyler, who runs the site, can open any ward’s portal to help.</p>
             </div>
             <ul className="grid gap-6">
               {promises.map(({ icon: Icon, title, body }) => (

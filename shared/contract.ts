@@ -212,7 +212,8 @@ export type Api = Contract<{
   // Signing in
   'POST /api/portal/login': { body: Input<typeof inputs.loginInput>; res: { user: SessionUser } }
   'POST /api/portal/logout': { res: Ok }
-  'GET /api/portal/me': { res: { user: SessionUser | null } }
+  /** `ward` is the page's ward. It only matters to the site's owner, who can work in any of them. */
+  'GET /api/portal/me': { query: { ward?: string }; res: { user: SessionUser | null; googleSignIn: boolean } }
   'POST /api/portal/password': { body: Input<typeof inputs.passwordInput>; res: Ok }
 
   // Leaders only

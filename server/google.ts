@@ -14,6 +14,7 @@ export const GOOGLE_SCOPES = [
 ]
 const API = 'https://www.googleapis.com/calendar/v3'
 const TOKENS = 'https://oauth2.googleapis.com/token'
+const USER_INFO = 'https://openidconnect.googleapis.com/v1/userinfo'
 
 const env = (name: string) => process.env[name]?.trim() || null
 
@@ -97,24 +98,48 @@ async function call<T>(token: string, method: string, path: string, body?: unkno
 
 const callbackUrl = () => `${appUrl()}/api/calendar/google/callback`
 
-/** Google's page where the leader agrees, and what we need to finish when they come back. */
-export function consent() {
+const signInUrl = () => `${appUrl()}/api/portal/google/callback`
+
+/** A page of Google's, and what we need to finish when they come back from it. */
+function googlePage(redirect: string, scope: string[], extra: Record<string, string>) {
   const state = randomBytes(24).toString('base64url')
   const verifier = randomBytes(48).toString('base64url')
   const query = new URLSearchParams({
     client_id: keys()?.id ?? '',
-    redirect_uri: callbackUrl(),
+    redirect_uri: redirect,
     response_type: 'code',
-    // The email is only to show which account is connected.
-    scope: [...GOOGLE_SCOPES, 'email'].join(' '),
+    scope: scope.join(' '),
     state,
     code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     code_challenge_method: 'S256',
+    ...extra,
+  })
+  return { state, verifier, url: `https://accounts.google.com/o/oauth2/v2/auth?${query}` }
+}
+
+/** Where the leader agrees to connect their calendar. The email is only to show which account is connected. */
+export const consent = () =>
+  googlePage(callbackUrl(), [...GOOGLE_SCOPES, 'email'], {
     // Without both of these, Google gives no lasting token to someone who connected before.
     access_type: 'offline',
     prompt: 'select_account consent',
   })
-  return { state, verifier, url: `https://accounts.google.com/o/oauth2/v2/auth?${query}` }
+
+/** Where a leader chooses the account to sign in with. We ask only for its email. */
+export const signInPage = () => googlePage(signInUrl(), ['openid', 'email'], { prompt: 'select_account' })
+
+/** The email of whoever just signed in with Google, or null if Google hasn't checked that it's theirs. */
+export async function finishSignIn(code: string, verifier: string) {
+  const { access_token } = await tokenRequest({
+    grant_type: 'authorization_code',
+    code,
+    code_verifier: verifier,
+    redirect_uri: signInUrl(),
+  })
+  const who = await reach(USER_INFO, { headers: { Authorization: `Bearer ${access_token}` }, signal: soon() })
+  if (!who.ok) throw new GoogleError('failed', who.status)
+  const { email, email_verified } = parse<{ email?: string; email_verified?: boolean }>(who.text, who.status)
+  return email && email_verified === true ? email.toLowerCase() : null
 }
 
 export async function finishConsent(code: string, verifier: string) {
@@ -125,7 +150,7 @@ export async function finishConsent(code: string, verifier: string) {
     redirect_uri: callbackUrl(),
   })
   const granted = (answer.scope ?? '').split(' ')
-  const who = await reach('https://openidconnect.googleapis.com/v1/userinfo', {
+  const who = await reach(USER_INFO, {
     headers: { Authorization: `Bearer ${answer.access_token}` },
     signal: soon(),
   }).catch(() => null)

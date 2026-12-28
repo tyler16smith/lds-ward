@@ -36,7 +36,7 @@ Seeding only fills an empty database. `npm run db:seed -- --reset` erases a loca
 | Clerks | Everything except messages, appointments, schedules and accounts |
 | Activities and committees | Calendar, announcements, photos and signups |
 
-Give each person their own account under Portal accounts, with a temporary password they replace when they first sign in.
+Give each person their own account under Portal accounts, with a temporary password they replace when they first sign in. If the email is a Google account, they can choose **Continue with Google** instead and never need the password.
 
 ## Wards
 
@@ -130,6 +130,12 @@ Elders Quorum and Relief Society presidencies can run their own schedules, lists
 3. Adds an appointment type for that presidency under **Schedules**, like "Elders Quorum ministering interview," once the leaders take appointments. One type can't mix a presidency with other leaders.
 
 They can text only members whose organization is set under **Members**. The ward has one number, so a reply goes to whoever texted that person last.
+
+## Signing in with Google
+
+Leaders whose account uses their Google email can sign in with it. The button shows once the Google settings under [Leaders' calendars](#leaders-calendars) are in place. The OAuth client also needs the redirect address `https://<your site>/api/portal/google/callback`.
+
+`SITE_OWNER_EMAIL` is the Google account of whoever runs the site. Signed in with Google, it opens every ward's portal, with everything but the notes people write to their leaders. Each ward it opens lists it under Portal accounts as "Site owner". Changing the setting ends its sessions.
 
 ## Leaders' calendars
 

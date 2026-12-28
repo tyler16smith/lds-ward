@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import { Navigate, useParams } from 'react-router-dom'
+import { Navigate, useParams, useSearchParams } from 'react-router-dom'
 import ErrorBoundary from '../../components/ErrorBoundary'
-import { Form, LoadError, Page, Spinner, TextField } from '../../components/ui'
+import { SIGN_IN_PROBLEMS, type SignInProblem } from '../../../shared/signIn.ts'
+import { ButtonLink, Form, LoadError, Notice, Page, Spinner, TextField } from '../../components/ui'
 import { api } from '../../lib/api'
 import { read } from '../../lib/forms'
 import { leaderMenu, type PortalSlug } from '../../lib/nav'
@@ -48,10 +49,32 @@ const screens: Record<PortalSlug, (user: SessionUser) => ReactNode> = {
   signups: () => <Signups />,
 }
 
-function SignIn({ onDone }: { onDone: () => void }) {
+const problems: Record<SignInProblem, string> = {
+  declined: 'You didn’t finish on Google’s page. Try again, or use your password.',
+  'no-account': 'No leader’s account uses that Google email. Try another, or ask your bishopric to add it under Portal accounts.',
+  failed: 'Signing in with Google didn’t work. Try again, or use your password.',
+}
+
+function SignIn({ google, onDone }: { google: boolean; onDone: () => void }) {
+  const [params] = useSearchParams()
+  const problem = SIGN_IN_PROBLEMS.find((p) => p === params.get('google'))
   return (
     <Page title="Leader Portal" intro="For the bishopric and ward leaders.">
       <div className="max-w-md">
+        {problem && (
+          <Notice tone="error" className="mb-6">
+            {problems[problem]}
+          </Notice>
+        )}
+        {google && (
+          <>
+            <ButtonLink variant="secondary" href={`/api/portal/google?ward=${wardSlug}`} className="w-full">
+              <img src="/google.svg" alt="" className="size-5" />
+              Continue with Google
+            </ButtonLink>
+            <p className="my-4 text-center text-sm text-muted">or use your password</p>
+          </>
+        )}
         <Form
           card
           submitLabel="Sign in"
@@ -93,8 +116,8 @@ function Portal({ user, reload }: { user: SessionUser; reload: () => void }) {
 export default function PortalPage() {
   const request = useSession()
   if (request.data) {
-    const { user } = request.data
-    return user ? <Portal user={user} reload={request.reload} /> : <SignIn onDone={request.reload} />
+    const { user, googleSignIn } = request.data
+    return user ? <Portal user={user} reload={request.reload} /> : <SignIn google={googleSignIn} onDone={request.reload} />
   }
   // Until we know who this is, there's no telling which screen it will be.
   if (!request.error) return <Spinner />
