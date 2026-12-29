@@ -90,13 +90,13 @@ it('no page could be mistaken for a ward', () => {
 })
 
 it('booking links never tell another site where someone came from', () => {
-  expect(vercel.headers.map((rule) => rule.source)).toEqual(['/(.*)', '/b/(.*)', '/:ward/b/(.*)'])
+  expect(vercel.headers.map((rule) => rule.source)).toEqual(['/(.*)', '/b/(.*)', '/s/(.*)', '/:ward/b/(.*)'])
 })
 
 const outside = [...readFileSync('src/OutsideWard.tsx', 'utf8').matchAll(/<Route path="([^"]+)"/g)].map(([, path]) => path)
 
 it('pages outside a ward are never hidden by an old address or mistaken for a ward', () => {
-  expect(outside).toEqual(['/', '/start', '/texts', '*'])
+  expect(outside).toEqual(['/', '/start', '/texts', '/ended', '*'])
   // The demo has no router around it, so src/main.tsx picks it instead.
   expect(readFileSync('src/main.tsx', 'utf8')).toContain('isDemo ?')
   for (const path of [...outside, '/demo']) {

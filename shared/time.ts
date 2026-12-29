@@ -42,8 +42,11 @@ const plainSpaces = (text: string) => text.replace(/[\u202f\u00a0]/g, ' ')
 /** "1:30 PM" in Mountain Time. */
 export const sayTime = (instant: Date) => plainSpaces(spokenClock.format(instant))
 
+/** "Sun, Jan 10" in Mountain Time. */
+export const sayDate = (instant: Date) => plainSpaces(spoken.format(instant))
+
 /** "Sun, Jan 10 at 1:30 PM" in Mountain Time. */
-export const sayWhen = (instant: Date) => `${plainSpaces(spoken.format(instant))} at ${sayTime(instant)}`
+export const sayWhen = (instant: Date) => `${sayDate(instant)} at ${sayTime(instant)}`
 
 /** The Mountain Time clock time (HH:MM) of an instant. */
 export function wardTime(instant: Date) {

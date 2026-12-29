@@ -125,7 +125,7 @@ export const rawRoutes: { key: string; protectedBy: string }[] = []
 /** `check` refuses callers who aren't who they should be, and runs before the handler. */
 export function rawRoute(
   app: Hono,
-  key: `${'GET' | 'POST'} /api/${string}`,
+  key: `${'GET' | 'POST'} /${'api' | 's'}/${string}`,
   protectedBy: string,
   check: (c: Context) => Promise<void> | void,
   handler: (c: Context) => Promise<Response> | Response,

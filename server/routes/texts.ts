@@ -1,7 +1,7 @@
 import { asc, eq, isNotNull, or } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { approveTextingInput, askTextingInput, phoneCodeInput, phoneInput, textChoicesInput, textsInput } from '../../shared/inputs.ts'
-import { formatMobile, NUMBER_GROUPS, NUMBER_LABELS, toMobile } from '../../shared/texting.ts'
+import { formatMobile, NUMBER_GROUPS, contactName, toMobile } from '../../shared/texting.ts'
 import { contactsPath } from '../../shared/wards.ts'
 import { db } from '../db.ts'
 import { conflict, notFound, only, unavailable } from '../http.ts'
@@ -97,7 +97,7 @@ export function registerTextRoutes(app: Hono) {
     if (numbers.length === 0) throw notFound('This ward doesn’t have numbers yet.')
     const plain = (text: string) => text.replace(/([\\,;])/g, '\\$1').replace(/\s+/g, ' ')
     const cards = numbers.map(({ group, number }) => {
-      const name = plain(`${smsNameOf(ward)} ${NUMBER_LABELS[group]}`)
+      const name = plain(contactName(smsNameOf(ward), group))
       return ['BEGIN:VCARD', 'VERSION:3.0', `N:;${name};;;`, `FN:${name}`, `TEL;TYPE=CELL:${number}`, 'END:VCARD', ''].join('\r\n')
     })
     return c.body(cards.join(''), 200, {

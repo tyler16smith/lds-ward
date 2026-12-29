@@ -10,10 +10,13 @@ function firstView(): CalendarView {
   return saved?.value ?? (window.matchMedia('(min-width: 48rem)').matches ? 'week' : '3days')
 }
 
-/** Which days a calendar shows. It always opens on today, even when nothing is on, so nobody mistakes a later week for this one. */
-export function useCalendarView() {
+/**
+ * Which days a calendar shows. It opens on today, even when nothing is on, so
+ * nobody mistakes a later week for this one. Only a link to one day (`from`) opens there.
+ */
+export function useCalendarView(from?: string) {
   const [view, setView] = useState(firstView)
-  const [chosen, setDate] = useState<string>()
+  const [chosen, setDate] = useState(from)
   const date = chosen ?? wardToday()
 
   function show(next: CalendarView, day = date) {

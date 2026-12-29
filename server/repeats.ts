@@ -1,6 +1,5 @@
 import { and, asc, eq, exists, gte, isNotNull, lte, sql } from 'drizzle-orm'
-import { canSendList, nextRepeat, retriesSince, usualSender, whoGetsRepeat } from '../shared/outreach.ts'
-import { numberForList } from '../shared/texting.ts'
+import { canSendList, nextRepeat, retriesSince, senderOf, whoGetsRepeat } from '../shared/outreach.ts'
 import { addDays, wardToday } from '../shared/time.ts'
 import { db } from './db.ts'
 import { chosenMembers, directoryOf, isWaiting, sendBatch } from './outreach.ts'
@@ -9,6 +8,7 @@ import { openTimesFor } from './schedule.ts'
 import { appointmentTypes, outreach, outreachRecipients, outreachRepeats, wards } from './schema.ts'
 import { textingMode } from './sms.ts'
 import { wardColumns, type Ward } from './ward.ts'
+import { mayGo } from './writing.ts'
 
 /** Sends the lists that repeat. A job runs this once a day, around noon in the ward (see `crons` in vercel.json). */
 
@@ -35,9 +35,10 @@ async function hasTimes(ward: Ward, { typeId, organization }: Repeat) {
 /** Turns one that's due into an ordinary list. Returns false if it has to wait for another day. */
 async function makeList(ward: Ward, repeat: Repeat) {
   const isLate = repeat.nextOn < addDays(wardToday(), -LATE_DAYS)
-  if (!isLate && !(await hasTimes(ward, repeat))) return false
-  const { people, groups } = await directoryOf(ward, repeat.organization, [numberForList(repeat.organization, repeat.typeId)])
-  const chosen = isLate ? [] : whoGetsRepeat(people, groups, repeat.rule, repeat.typeId, usualSender(repeat.organization, repeat.typeId)).map((p) => p.id)
+  if (!isLate && (!mayGo({ kind: 'list', ...repeat }) || !(await hasTimes(ward, repeat)))) return false
+  const sender = senderOf(repeat)
+  const { people, groups } = await directoryOf(ward, repeat.organization, [sender.group])
+  const chosen = isLate ? [] : whoGetsRepeat(people, groups, repeat.rule, repeat.typeId, sender).map((p) => p.id)
   const members = chosenMembers(ward, repeat.organization, chosen)
   // One statement. Moving the date is what claims it, so running this twice makes one list, and
   // someone who pressed Skip or Stop a moment ago wins.
@@ -46,8 +47,8 @@ async function makeList(ward: Ward, repeat: Repeat) {
       UPDATE outreach_repeats SET next_on = ${dateAfter(repeat)}::date
       WHERE ward_id = ${ward.id}::int AND id = ${repeat.id}::int AND next_on = ${repeat.nextOn}::date RETURNING *
     ), list AS (
-      INSERT INTO outreach (ward_id, request_key, body, type_id, audience, created_by, organization, repeat_id, created_at)
-      SELECT ward_id, ${`repeat-${repeat.id}-${repeat.nextOn}`}::text, body, type_id, audience, created_by, organization, id, ${new Date().toISOString()}::timestamptz
+      INSERT INTO outreach (ward_id, request_key, body, type_id, page, category, template, template_version, edited, audience, created_by, organization, repeat_id, created_at)
+      SELECT ward_id, ${`repeat-${repeat.id}-${repeat.nextOn}`}::text, body, type_id, page, category, template, template_version, edited, audience, created_by, organization, id, ${new Date().toISOString()}::timestamptz
       FROM due WHERE EXISTS (SELECT 1 FROM ${members})
       RETURNING id
     )
@@ -79,7 +80,7 @@ async function sendWaiting(stopAt: number) {
     .orderBy(asc(outreach.id))
   let left = 0
   for (const { list, ward } of rows) {
-    if (textingMode(ward) === 'off') continue
+    if (textingMode(ward) === 'off' || !mayGo({ kind: 'list', ...list })) continue
     let waiting = 1
     let trouble = false
     while (waiting > 0 && !trouble && Date.now() < stopAt && canSendList()) ({ waiting, trouble } = await sendBatch(ward, list))

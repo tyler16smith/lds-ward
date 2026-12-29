@@ -537,15 +537,17 @@ function Conversation({
         )}
         <Composer
           label={`Text ${thread.name ?? 'them'}`}
-          disabled={cannot !== null}
+          disabled={cannot !== null || !thread.freeform}
           maxLength={MAX_TEXT}
           note={
-            cannot ?? (
+            cannot ?? (thread.freeform ? (
               <>
                 This goes from the {NUMBER_LABELS[thread.group]} number. Texts aren’t private, so don’t ask for or send private details.
                 {mode && modeNote[mode] && <span className="block">{modeNote[mode]}</span>}
               </>
-            )
+            ) : (
+              'Leaders can’t write their own texts right now.'
+            ))
           }
           onSend={async (body) => {
             await api('POST /api/portal/messages/:id', { id: thread.id, body: { body } })

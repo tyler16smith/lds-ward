@@ -4,11 +4,11 @@ import { app } from '../server/app.ts'
 import { db } from '../server/db.ts'
 import { appointments, appointmentTypeLeaders, appointmentTypes, heGroupMembers, heGroups, leaderHours, leaders, members, portalUsers, textLog, textMessages, textNumbers, textSignups, textStops, textThreads } from '../server/schema.ts'
 import { keywordIn, remindersFor, whyNotSent } from '../shared/texting.ts'
-import { addDays, sayWhen, wardInstant, wardToday, weekday } from '../shared/time.ts'
+import { addDays, sayDate, sayTime, sayWhen, wardInstant, wardToday, weekday } from '../shared/time.ts'
 import { FIRST_WARD } from '../shared/wards.ts'
 import { sendWaiting } from '../server/queue.ts'
 import { bird, hook, lost, NUMBERS, offline, refuse, SITE, startBird, textIn as birdTextIn, update } from './bird.ts'
-import { addAccount, call, json, leader, resetDatabase, signIn, signUpPhones } from './helpers.ts'
+import { addAccount, call, json, leader, linkIn, resetDatabase, signIn, signUpPhones } from './helpers.ts'
 
 const SAM = '+18015550100'
 const DAY = addDays(wardToday(), 7)
@@ -58,16 +58,20 @@ describe('booking with texts', () => {
     const { manageToken } = await book('13:00')
     expect(bird.sent).toHaveLength(1)
     const [, day, hour] = await outgoing()
-    const when = sayWhen(at('13:00'))
+    const when = `${sayDate(at('13:00'))} at 1:00 PM`
     expect(bird.sent[0]).toMatchObject({ from: NUMBERS.executive_secretary, to: SAM, category: 'transactional', metadata: { text: 'production-2' }, key: 'production-2-0' })
+    const link = /\S+\/s\/\w+/.exec(bird.sent[0].text)![0]
+    expect(await linkIn(link)).toBe(`${SITE}/${FIRST_WARD}/appt/change#${manageToken}`)
     expect(bird.sent[0].text).toBe(
-      `Executive Secretary: You're set with Bishop Lee, ${when}, Somewhere. Change it: ${SITE}/${FIRST_WARD}/appt/change#${manageToken}` +
-        `\n\nPlease save this number as Test Ward Executive Secretary, and don't text private details. Reply STOP to opt out.`,
+      `Test Exec Sec: You're booked for ${when}. Details: ${link} Save this number as Test Executive Secretary. Reply STOP to opt out.`,
     )
     expect(await live()).toEqual([hoursBefore(at('13:00'), 24), hoursBefore(at('13:00'), 1)])
-    expect(hour.body).toBe('Executive Secretary: Reminder: your appointment with Bishop Lee is at 1:00 PM.')
+    expect(hour).toMatchObject({
+      body: `Test Exec Sec: Reminder: your appointment is ${when}. Details: ${link}`,
+      ...{ template: 'appointment_reminder', templateVersion: 1, edited: false },
+    })
     for (const body of [bird.sent[0].text, day.body, hour.body]) {
-      expect(body).not.toMatch(/Temple|Private note/)
+      expect(body).not.toMatch(/Temple|Private note|Bishop/)
       // One unusual character more than doubles what a text costs.
       expect(body).toMatch(/^[\x20-\x7e\n]*$/)
     }
@@ -110,7 +114,8 @@ describe('booking with texts', () => {
     const link = `/api/appointments/manage/${manageToken}`
     expect((await call('PUT', link, { body: { startsAt: at('15:00') } })).status).toBe(200)
     expect(await live()).toEqual([hoursBefore(at('15:00'), 24), hoursBefore(at('15:00'), 1)])
-    expect(bird.sent.at(-1)!.text).toContain(`Your appointment is now ${sayWhen(at('15:00'))} with Bishop Lee`)
+    expect(bird.sent.at(-1)!.text).toMatch(/^Test Exec Sec: Your appointment was changed\. New time: \S+$/)
+    expect((await outgoing()).findLast((t) => t.reminder)!.body).toContain(sayTime(at('15:00')))
 
     // Back to the first time: reminders cancelled earlier don't block new ones.
     expect((await call('PUT', link, { body: { startsAt: at('13:00') } })).status).toBe(200)
@@ -118,7 +123,8 @@ describe('booking with texts', () => {
 
     expect((await call('DELETE', link)).status).toBe(200)
     expect(await live()).toEqual([])
-    expect(bird.sent.at(-1)!.text).toBe(`Executive Secretary: Your appointment on ${sayWhen(at('13:00'))} is cancelled. Book again: ${SITE}/${FIRST_WARD}/appt`)
+    expect(bird.sent.at(-1)!.text).toMatch(new RegExp(`^Test Exec Sec: Your ${sayDate(at('13:00'))} appointment is canceled\\. Rebook: \\S+$`))
+    expect(await linkIn(bird.sent.at(-1)!.text)).toBe(`${SITE}/${FIRST_WARD}/appt`)
   })
 
   it('stops texting a number that has had too many, without failing the booking', async () => {
@@ -277,7 +283,7 @@ describe('texts from people', () => {
     expect((await test(elders)).status).toBe(409)
     expect((await test(bishop)).status).toBe(200)
     // News for the ward goes from the Ward number.
-    expect(bird.sent).toMatchObject([{ from: NUMBERS.ward, text: expect.stringMatching(/^Ward: Hi\n\nPlease save this number as Test Ward, /) }])
+    expect(bird.sent).toMatchObject([{ from: NUMBERS.ward, text: expect.stringMatching(/^Test Ward: Hi - bishopric Save this number as Test Ward\. /) }])
     await textIn('STOP', { to: 'ward' })
     expect((await test(bishop)).status).toBe(409)
     // Bird says who opted out some other way, like with their carrier.
@@ -433,7 +439,7 @@ describe('reminders', () => {
     goTo(hoursBefore(at('13:00'), 24))
     await Promise.all([sendWaiting(), sendWaiting(), sendWaiting()])
     expect(bird.sent).toHaveLength(2)
-    expect(bird.sent[1].text).toMatch(/^Executive Secretary: Reminder: /)
+    expect(bird.sent[1].text).toMatch(/^Test Exec Sec: Reminder: /)
     expect(await live()).toEqual([hoursBefore(at('13:00'), 1)])
   })
 
@@ -500,7 +506,7 @@ describe('the inbox', () => {
     expect((await reply('See you then.')).status).toBe(200)
     expect((await reply('   ')).status).toBe(400)
     expect(bird.sent.map((s) => s.text)).toEqual([
-      'Executive Secretary: Yes, at 2.\n\nPlease save this number as Test Ward Executive Secretary, and don\'t text private details. Reply STOP to opt out.',
+      'Test Exec Sec: Yes, at 2. - secretary Save this number as Test Executive Secretary. Reply STOP to opt out.',
       'See you then.',
     ])
     const res = await call('GET', '/api/portal/messages/1', { cookie })

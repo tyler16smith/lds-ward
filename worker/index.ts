@@ -53,11 +53,14 @@ export default {
   async fetch(request: Request, env: Env) {
     start(env)
     const url = new URL(request.url)
-    const isApi = url.pathname === '/api' || url.pathname.startsWith('/api/')
+    const isApi = url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/')
     const answer = isApi ? await app.fetch(request) : await site(request, url, env)
     // Answers from files can't be changed, so this is a copy.
     const res = new Response(answer.body, answer)
+    // An answer that says less about where someone came from keeps its own.
+    const referrer = res.headers.get('Referrer-Policy')
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.headers.set(name, value)
+    if (referrer) res.headers.set('Referrer-Policy', referrer)
     // For two years, browsers only use https here.
     if (url.protocol === 'https:') res.headers.set('Strict-Transport-Security', 'max-age=63072000')
     if (isBookingLink(url.pathname)) res.headers.set('Referrer-Policy', 'no-referrer')

@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import TimePicker, { TimePickerSkeleton } from '../components/TimePicker'
 import { Button, ButtonLink, Card, ConfirmButton, Form, Load, Notice, Page, PanelButton, Skeleton } from '../components/ui'
 import { api, ApiError, type Response } from '../lib/api'
 import { formatInstant } from '../lib/dates'
+import { SiteContext } from '../lib/site'
 import { useApi } from '../lib/useApi'
 import { useLocalTimeChoice } from '../lib/useTimeChoice'
 
@@ -49,6 +50,8 @@ function Move({ token, slug, onDone }: { token: string; slug: string; onDone: ()
 
 function Details({ token, appointment, reload }: { token: string; appointment: Appointment; reload: () => void }) {
   const [opened] = useState(() => new Date().toISOString())
+  // The text only says when, so this says where. The demo has no address.
+  const address = useContext(SiteContext)?.data?.address
   const { typeName, typeSlug, leaderName, startsAt, status } = appointment
   const when = startsAt ? formatInstant(startsAt) : 'Time unknown'
 
@@ -68,6 +71,7 @@ function Details({ token, appointment, reload }: { token: string; appointment: A
       <Card>
         <h2 className="text-2xl">{when}</h2>
         <p className="mt-1 text-muted">{[typeName, leaderName].filter(Boolean).join(' · ')}</p>
+        {address && <p className="mt-1 text-muted">{address}</p>}
         {upcoming && (
           <div className="mt-4 flex flex-wrap items-center gap-3">
             {typeSlug && (

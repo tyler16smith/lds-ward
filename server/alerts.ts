@@ -22,7 +22,7 @@ import { limit } from './rate-limit.ts'
 import { appointments, members, portalUsers, textMessages, textReads, textThreads, wards } from './schema.ts'
 import { isOptedOut, sharedNames } from './texting.ts'
 import { canText, isReal, sendSms, textingMode, whyNotInTest } from './sms.ts'
-import { inWard, settingsOf, wardColumns, wardUrl, type Ward } from './ward.ts'
+import { inWard, smsNameOf, wardColumns, wardUrl, type Ward } from './ward.ts'
 
 /**
  * Texts a leader when someone replies. An alert says who, never what they wrote, and links to the conversation.
@@ -88,8 +88,7 @@ export async function saveAlerts(ward: Ward, user: Pick<SessionUser, 'id' | 'rol
   const [me] = await db.select().from(portalUsers).where(isUser(ward, user.id))
   if ((!me.alertsOkAt || me.alertMobile !== mobile) && isReal(mobile)) {
     await limit('alerts-on', String(user.id), { max: 5, minutes: 60 })
-    const { wardName } = await settingsOf(ward)
-    const { answer } = await sendAlert(ward, user.role, mobile, alertsOnText(wardName, group))
+    const { answer } = await sendAlert(ward, user.role, mobile, alertsOnText(smsNameOf(ward), group))
     if (answer !== 'accepted') throw unavailable('We couldn’t text that number. Check it and try again.')
   }
   await db

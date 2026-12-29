@@ -1,12 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { toMobile } from '../shared/texting.ts'
 
 const query = async (db: PGlite, text: string) =>
   (await db.query<Record<string, unknown>>(text, [], { rowMode: 'array' } as never)).rows
 const run = (db: PGlite, name: string) => db.exec(readFileSync(`drizzle/${name}.sql`, 'utf8'))
+
+// Each starts its own Postgres, which is slow on a busy computer.
+vi.setConfig({ testTimeout: 30_000 })
 
 // The foundation migration changes live data, so prove it on a database made before it.
 it('upgrades an old database without losing anything', async () => {

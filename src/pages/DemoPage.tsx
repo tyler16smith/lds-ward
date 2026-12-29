@@ -179,7 +179,7 @@ export default function DemoPage() {
         >
           <p className="text-sm font-semibold text-muted max-lg:hidden">{owner.firstName}’s phone</p>
           <div className="min-h-0 w-full flex-1">
-            <Phone key={`${owner.id} ${state.skips}`} name={owner.firstName} texts={texts} booked={step === 'booked'} now={now} />
+            <Phone key={`${owner.id} ${state.skips}`} name={owner.firstName} texts={texts} booked={step === 'booked'} now={now} pageFor={ward.pageFor} />
           </div>
         </div>
       </div>

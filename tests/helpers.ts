@@ -54,6 +54,12 @@ export async function json<K extends ApiKey>(key: K, options?: Options): Promise
   return (await res.json()) as Json<Api[K]['res']>
 }
 
+/** Where the short link in a text leads. */
+export async function linkIn(text: string) {
+  const res = await app.request(/\/s\/\w+/.exec(text)![0])
+  return res.headers.get('location')!
+}
+
 export async function addAccount(role: Role, extra: Partial<typeof portalUsers.$inferInsert> = {}) {
   const [row] = await db
     .insert(portalUsers)

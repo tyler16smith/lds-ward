@@ -1,11 +1,10 @@
 import {
-  firstText,
   isTurnedOff,
+  MAX_SEGMENTS,
   NO_TEXT_REASONS,
   numberForList,
-  ORGANIZATION_LABELS,
-  signedText,
   usualCategory,
+  wholeText,
   type Gender,
   type NoTextReason,
   type NumberGroup,
@@ -39,17 +38,20 @@ export type Person = TurnedOff & {
   organization: Organization | null
   /** Why we can't text them about anything, or null if we can. blockedFrom() also counts what they turned off. */
   blocked: NoTextReason | null
-  /** Whether the ward has texted them before. The first text says who we are and how to stop. */
-  textedBefore: boolean
+  /** Which numbers have texted them. The first text from each asks them to save it. */
+  texted: NumberGroup[]
+  /** Which numbers told them how to stop in the last month. */
+  toldStop: NumberGroup[]
   /** Appointments they have, or had, by type. */
   booked: { typeId: number; at: Date | string }[]
 }
 
 /** Which number a list goes from, and what it's about. */
 export type Sender = { group: NumberGroup; category: TextCategory }
-export const usualSender = (organization: Organization | null, typeId: number | null): Sender => ({
-  group: numberForList(organization, typeId),
-  category: usualCategory(organization, typeId),
+export const senderOf = (list: { organization: Organization | null; typeId: number | null; category: TextCategory | null }): Sender => ({
+  group: numberForList(list.organization, list.typeId),
+  // Lists from before leaders chose one have none.
+  category: list.category ?? usualCategory(list.organization, list.typeId),
 })
 
 /** Why someone can't get this list, or null if they can. */
@@ -166,25 +168,11 @@ const plainName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase
 // What
 
 export const FIRST_NAME = '{first name}'
-export const BOOKING_LINK = '{booking link}'
-
-/** How the message for each appointment type starts, by slug. Phones show texts on their lock screens, so these never say what it's for. */
-const OPENERS: Record<string, string> = {
-  bishop: 'the bishop would like to meet with you.',
-  tr_renewal: "it's time to meet with a member of the bishopric.",
-  living_ordinance: 'the bishopric would like to meet with you.',
-  endorsement: "it's time for a short visit with a member of the bishopric.",
-  tithing: 'the bishopric is meeting with each member of the ward.',
-  ministering: "a ward leader would like to visit with you and hear how you're doing.",
-}
-
-/** The message to start from for an appointment type. A presidency always speaks for itself. */
-export function templateFor(slug: string, presidency: Organization | null) {
-  const opener = presidency
-    ? `it's time to meet with a member of the ${ORGANIZATION_LABELS[presidency]} presidency.`
-    : (OPENERS[slug] ?? "it's time to meet with a ward leader.")
-  return `Hi ${FIRST_NAME}, ${opener} Choose a time here: ${BOOKING_LINK}`
-}
+export const LINK = '{link}'
+const DATE = '{date}'
+const TIME = '{time}'
+/** What messages saved before there were templates call the link. */
+const OLD_LINK = '{booking link}'
 
 /** "Sam" from "Sam Lee" or "Lee, Sam". */
 export function firstName(name: string) {
@@ -193,26 +181,41 @@ export function firstName(name: string) {
 }
 
 const blanks = /\{([^{}]*)\}/g
-const blankName = (inside: string) => `{${inside.trim().replace(/\s+/g, ' ').toLowerCase()}}`
+function blankName(inside: string) {
+  const name = `{${inside.trim().replace(/\s+/g, ' ').toLowerCase()}}`
+  return name === OLD_LINK ? LINK : name
+}
+const blanksIn = (body: string) => [...body.matchAll(blanks)].map(([blank, inside]) => ({ blank, name: blankName(inside) }))
 
-export const hasBookingLink = (body: string) => [...body.matchAll(blanks)].some(([, inside]) => blankName(inside) === BOOKING_LINK)
+export const hasLink = (body: string) => blanksIn(body).some(({ name }) => name === LINK)
+export const hasDate = (body: string) => blanksIn(body).some(({ name }) => name === DATE || name === TIME)
 
 /** Blanks we can't fill in, like "{name}". Without this they'd be texted as typed. */
 export const unknownBlanks = (body: string) =>
-  [...body.matchAll(blanks)].filter(([, inside]) => ![FIRST_NAME, BOOKING_LINK].includes(blankName(inside))).map(([blank]) => blank)
+  blanksIn(body).filter(({ name }) => ![FIRST_NAME, LINK, DATE, TIME].includes(name)).map(({ blank }) => blank)
 
-/** One person's version of a message. */
-export const fillIn = (body: string, { name, link }: { name: string; link: string }) =>
-  body.replace(blanks, (blank, inside: string) => {
+/** Fills in what we know, and leaves the other blanks. A time that isn't set yet takes the "at" before it along. */
+export function fillIn(body: string, known: { name?: string; link?: string; date?: string; time?: string | null }) {
+  const text = known.time === null ? body.replace(/ at \{\s*time\s*\}/gi, '').replace(/\{\s*time\s*\}/gi, 'time to be decided') : body
+  return text.replace(blanks, (blank, inside: string) => {
     const which = blankName(inside)
-    return which === FIRST_NAME ? firstName(name) : which === BOOKING_LINK ? link : blank
+    if (which === FIRST_NAME && known.name !== undefined) return firstName(known.name)
+    const value = which === LINK ? known.link : which === DATE ? known.date : which === TIME ? known.time : null
+    return value ?? blank
   })
+}
 
 /** What one person's phone will show, including who it's from and the words added to a first text. */
-export const previewFor = (body: string, person: Pick<Person, 'name' | 'textedBefore'>, about: { wardName: string; group: NumberGroup; link: string }) => {
-  const filled = fillIn(body, { name: person.name, link: about.link })
-  return person.textedBefore ? signedText(about.group, filled) : firstText(about.wardName, about.group, filled)
-}
+export const previewFor = (
+  body: string,
+  person: Pick<Person, 'name' | 'texted' | 'toldStop'>,
+  { link, ...about }: { smsName: string; group: NumberGroup; link: string; author: string | null },
+) =>
+  wholeText(fillIn(body, { name: person.name, link }), {
+    ...about,
+    first: !person.texted.includes(about.group),
+    toldStop: person.toldStop.includes(about.group),
+  })
 
 // The characters phones can send 160 at a time. Any other character drops that to 70.
 const BASIC = new Set(
@@ -231,16 +234,14 @@ export function measure(text: string) {
   return { length, unusual, texts: length <= one ? 1 : Math.ceil(length / many) }
 }
 
-const PLAIN: [RegExp, string][] = [
-  [/[\u2018\u2019\u201a\u2032]/g, "'"],
-  [/[\u201c\u201d\u201e\u2033]/g, '"'],
-  [/[\u2013\u2014\u2212]/g, '-'],
-  [/\u2026/g, '...'],
-  [/[\u00a0\u202f\u2009]/g, ' '],
-]
+/** A short link on the real site, like https://ldsward.app/s/ and 11 characters. */
+const LINK_LENGTH = 33
 
-/** Swaps curly quotes, long dashes and the like for the plain ones that fit in a normal text. */
-export const plainPunctuation = (text: string) => PLAIN.reduce((out, [fancy, plain]) => out.replace(fancy, plain), text)
+/** Any longer, and a leader's message costs too much and is easy to skip. Null if it's fine. */
+export function whyTooLong(body: string, about: { smsName: string; group: NumberGroup; author: string | null }) {
+  const { texts } = measure(wholeText(fillIn(body, { name: 'Christopher', link: 'x'.repeat(LINK_LENGTH) }), { ...about, first: false, toldStop: true }))
+  return texts > MAX_SEGMENTS ? `This is ${texts} texts long. Shorten it to fit in ${MAX_SEGMENTS}.` : null
+}
 
 // Results
 

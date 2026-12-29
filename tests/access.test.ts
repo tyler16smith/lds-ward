@@ -72,6 +72,7 @@ describe('who can call what', () => {
       { key: 'GET /api/portal/google/callback', protectedBy: 'A sealed state, and Google' },
       { key: 'GET /api/calendar/google/callback', protectedBy: 'The signed-in leader and a sealed state' },
       { key: 'GET /api/calendar/feed/:token', protectedBy: 'The token, rate limited' },
+      { key: 'GET /s/:token', protectedBy: 'The token, with a limit on wrong ones' },
       { key: 'GET /api/wards/:ward/contacts.vcf', protectedBy: 'Nothing. It’s the ward’s numbers' },
       { key: 'POST /api/bird/webhook', protectedBy: 'Bird’s signature' },
       { key: 'GET /api/cron/daily', protectedBy: 'CRON_SECRET' },
@@ -82,6 +83,8 @@ describe('who can call what', () => {
       // Anyone can follow the ward calendar. tests/privacy.test.ts checks what it says.
       if (key.startsWith('GET /api/wards/') || key === 'GET /api/calendar/ward.ics') continue
       const { method, path } = open(key)
+      // A short link that isn't one goes to a page that says so. tests/templates.test.ts checks.
+      if (key.startsWith('GET /s/')) continue
       expect([401, 404, 503], key).toContain((await call(method, path)).status)
       // A leader's session isn't enough either, except where Google sends that leader back.
       if (key.includes('/google/callback')) continue

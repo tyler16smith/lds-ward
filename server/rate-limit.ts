@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { eq, lt, sql } from 'drizzle-orm'
+import { and, eq, gt, lt, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { db, rowsOf } from './db.ts'
 import { host } from './host.ts'
@@ -38,6 +38,15 @@ export async function limit(action: string, who: string, { max, minutes }: Limit
   `)
   const [row] = rowsOf<{ count: number }>(result)
   if (Number(row.count) > max) throw tooMany('Too many tries. Please wait a few minutes and try again.')
+}
+
+/** Whether someone has already used up a limit, without counting this time. */
+export async function isOver(action: string, who: string, { max }: Limit) {
+  const [row] = await db
+    .select({ count: rateLimits.count })
+    .from(rateLimits)
+    .where(and(eq(rateLimits.key, keyFor(action, who)), gt(rateLimits.resetsAt, new Date())))
+  return row !== undefined && row.count >= max
 }
 
 export async function clearLimit(action: string, who: string) {

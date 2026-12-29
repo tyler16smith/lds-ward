@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { AREAS } from './callings.ts'
 import { MAX_IMPORT } from './memberImport.ts'
-import { BOOKING_LINK, FIRST_NAME, hasBookingLink, LAST_WEEK, REPEAT_MONTHS, unknownBlanks } from './outreach.ts'
+import { FIRST_NAME, LAST_WEEK, LINK, REPEAT_MONTHS, unknownBlanks } from './outreach.ts'
 import { ROLES } from './permissions.ts'
+import { TEMPLATE_KEYS } from './templates.ts'
 import { GENDERS, MAX_TEXT, NEEDS_MOBILE, NUMBER_GROUPS, ORGANIZATIONS, TEXT_CATEGORIES, toMobile } from './texting.ts'
 import { isWardSlug } from './wards.ts'
 
@@ -250,17 +251,23 @@ const message = z
 export const replyInput = z.object({ body: message })
 
 const listMessage = {
+  /** Can have {first name} and {link}, and {date} and {time} if there's an event. server/writing.ts checks the rest. */
   body: message.refine((body) => unknownBlanks(body).length === 0, {
-    error: ({ input }) =>
-      `We can’t fill in ${unknownBlanks(String(input)).join(', ')}. Use ${FIRST_NAME} or ${BOOKING_LINK}.`,
+    error: ({ input }) => `We can’t fill in ${unknownBlanks(String(input)).join(', ')}. Use ${FIRST_NAME} or ${LINK}.`,
   }),
-  /** What the booking link is for. */
+  /** The one it started from, even if a leader changed it. */
+  template: z.enum(TEMPLATE_KEYS).nullish(),
+  /** What it's about, which people can turn off. A template's own words already say. */
+  category: z.enum(TEXT_CATEGORIES).exclude(['direct']).nullish(),
+  /** What the link opens: a page to book this, */
   typeId: id('An appointment type').nullish(),
+  /** or this event on the calendar, */
+  eventId: id('An event').nullish(),
+  /** or this day on it. */
+  date: date.nullish(),
 }
-const linkHasType = ({ body, typeId }: { body: string; typeId?: number | null }) => !hasBookingLink(body) || Boolean(typeId)
-const NEEDS_TYPE = 'Choose what the booking link is for.'
 
-export const listTestInput = z.object({ ...listMessage, memberId: id('Who gets the test') }).refine(linkHasType, NEEDS_TYPE)
+export const listTestInput = z.object({ ...listMessage, memberId: id('Who gets the test') })
 
 const repeatSettings = {
   months: z.literal(REPEAT_MONTHS, { error: 'Choose how often to repeat it.' }),
@@ -289,7 +296,6 @@ export const listInput = z
     /** Sends it again every few months, to whoever this rule fits by then. */
     repeat: z.object(repeatSettings).nullish(),
   })
-  .refine(linkHasType, NEEDS_TYPE)
 
 /** The date being skipped, so pressing Skip twice doesn't skip two. */
 export const skipInput = z.object({ nextOn: date })
@@ -297,7 +303,6 @@ export const skipInput = z.object({ nextOn: date })
 /** `was` is the next date the page showed, so a change can't undo one that just went out. */
 export const repeatInput = z
   .object({ ...listMessage, ...repeatSettings, was: date })
-  .refine(linkHasType, NEEDS_TYPE)
   .refine((repeat) => repeat.who !== 'picked' || repeat.changed.length > 0, 'Choose who to text.')
 
 export const readInput = z.object({ lastMessageId: id('The last message') })

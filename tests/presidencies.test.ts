@@ -125,6 +125,7 @@ describe('a presidency’s appointments and schedules', () => {
       ['GET', '/api/portal/outreach/:id'],
       ['POST', '/api/portal/outreach/:id/continue'],
       ['POST', '/api/portal/outreach/:id/stop'],
+      ['DELETE', '/api/portal/outreach/:id/links'],
       ['GET', '/api/portal/outreach/repeats/:id'],
       ['PUT', '/api/portal/outreach/repeats/:id', { body: 'Hi', audience: 'All', who: 'all', changed: [], notBooked: null, withinDays: 0, months: 1, week: null, nextOn: DAY, was: DAY }],
       ['POST', '/api/portal/outreach/repeats/:id/skip', { nextOn: DAY }],
@@ -238,7 +239,7 @@ describe('a presidency’s texts', () => {
     expect(all.map((t) => [t.group, t.name]).sort()).toEqual([['elders_quorum', 'Sam Lee'], ['executive_secretary', 'Sam Lee'], ['ward', 'Sam Lee']])
     const idOf = (group: string) => all.find((t) => t.group === group)!.id
     expect(await threads(elders)).toMatchObject([{ id: idOf('elders_quorum'), unread: true, last: { body: 'For the elders' } }])
-    expect(await bodies(elders, idOf('elders_quorum'))).toEqual([expect.stringContaining('/b/'), 'For the elders'])
+    expect(await bodies(elders, idOf('elders_quorum'))).toEqual([expect.stringMatching(/\/s\/\w{11}/), 'For the elders'])
     for (const group of ['executive_secretary', 'ward']) expect(await bodies(elders, idOf(group))).toBe(404)
     expect(await bodies(rs, idOf('elders_quorum'))).toBe(404)
 

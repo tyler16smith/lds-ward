@@ -62,7 +62,7 @@ describe('an alert', () => {
   it('goes to whoever wrote, with a name and a link but not the reply', async () => {
     const { elders } = await setUp()
     await write(elders, [1])
-    expect(bird.sent[0].text).toMatch(/^Elders Quorum: Moving day.*\n\nPlease save this number as Test Ward Elders Quorum, /)
+    expect(bird.sent[0].text).toMatch(/^Test EQ: Moving day.* Save this number as Test Elders Quorum\. /)
     bird.sent = []
     await textIn(SAM, 'I am sick, please pray for me', toElders)
     expect(bird.sent).toEqual([expect.objectContaining({ from: NUMBERS.elders_quorum, to: EQ_PHONE, text: `Sam replied to your text. Read and answer: ${inbox}?thread=1` })])
@@ -231,7 +231,7 @@ describe('turning alerts on', () => {
     await save({ phone: '801-555-0202', agreed: true, backup: false })
     // Changing something else doesn't text them again.
     await save({ phone: '(801) 555-0202', agreed: true, backup: true })
-    expect(bird.sent).toMatchObject([{ to: BISHOP_PHONE, text: expect.stringContaining('Please save this number as Test Ward Executive Secretary') }])
+    expect(bird.sent).toMatchObject([{ to: BISHOP_PHONE, text: expect.stringContaining('ave this number as Test Executive Secretary') }])
     expect(await json('GET /api/portal/my-alerts', { cookie })).toMatchObject({ on: true, mobile: BISHOP_PHONE, backup: true })
   })
 

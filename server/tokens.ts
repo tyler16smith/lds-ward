@@ -6,6 +6,9 @@ import { customAlphabet } from 'nanoid'
  */
 export const linkToken = customAlphabet('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz', 32)
 
+/** For links in texts, where every character counts. */
+export const SHORT_LENGTH = 11
+
 export const INVITE_LENGTH = 16
-/** For the link in a text to a list. Shorter, because every character counts there, but still far too many to guess. */
+/** For someone's own booking link. */
 export const inviteToken = () => linkToken(INVITE_LENGTH)

@@ -128,6 +128,7 @@ Turn it on only after the site is on Cloudflare, because Vercel doesn't run the 
 | `BIRD_API_KEY` | From Bird. Starts with `bk_us1_` or `bk_eu1_`. |
 | `BIRD_WEBHOOK_SECRET` | From the webhook in Bird. Starts with `whsec_`. |
 | `LIVE_SMS_ENABLED` | `off`, `test` (only the test numbers get texts) or `on` (everyone). Anything else means off. |
+| `FREEFORM_SMS_ENABLED` | Leave it empty to let leaders write their own words. `off` allows only the ready-made messages. |
 | `TEXTING_TEST_NUMBERS` | The numbers `test` allows, separated by commas |
 | `CRON_SECRET` | Only on Vercel: any random text of 16 characters or more. It sends it with the daily jobs. |
 
@@ -161,7 +162,7 @@ Elders Quorum and Relief Society presidencies can run their own schedules, lists
 2. Gives them an account under **Portal accounts** with the presidency's role, and chooses which leader they are.
 3. Adds an appointment type for that presidency under **Schedules**, like "Elders Quorum ministering interview," once the leaders take appointments. One type can't mix a presidency with other leaders.
 
-They can text only members whose organization is set under **Members**. Each group has its own number, and each text starts with who it's from, like "Relief Society:". The first one also asks them to save the number under that name. A reply goes to the group whose number it came to, in that group's own inbox. The bishopric and executive secretaries can open all four inboxes. A conversation can be assigned to a leader, and marked done until the member texts again.
+They can text only members whose organization is set under **Members**. Each group has its own number, and each text starts with the ward and group it's from, like "Orchard 7th RS:". The first one also asks them to save the number under that name. A reply goes to the group whose number it came to, in that group's own inbox. The bishopric and executive secretaries can open all four inboxes. A conversation can be assigned to a leader, and marked done until the member texts again.
 
 ## Signing in with Google
 
@@ -191,6 +192,7 @@ Without these, **Connect** adds a test account locally, and the real site offers
 - Photos are stored in `uploads/` locally and in Vercel Blob when hosted. The limit is 4 MB, and the site shrinks large photos before sending them.
 - Members book from each leader's hours under Schedules, 12 hours to 28 days ahead.
 - People who sign up for texts get a confirmation, reminders a day and an hour before, and a text if the appointment moves or is cancelled. Leaders have to tell everyone else themselves.
+- Leaders start a text from a ready-made message or write their own. Their own words are signed with their name, fit in 3 texts, and link only to this site.
 - **Text a list** sends 20 at a time while the page is open. Closing it stops the list, and **Continue** picks up where it left off without texting anyone twice.
 - Texts are deleted after 12 months, and notes to a leader 90 days after the appointment.
 - Leaders can turn on **Your text alerts** to get a text when someone replies. It goes to whoever the conversation is assigned to, then whoever wrote the text, or whoever the appointment is with, and says who replied but not what they said. One person in each group can also take the alerts that belong to nobody else. Short answers like "thanks" don't send one.

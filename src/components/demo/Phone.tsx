@@ -152,7 +152,20 @@ function Browser({ url, booked, onBack }: { url: string; booked: boolean; onBack
  * to lock it again. Beside the leader it's drawn at an iPhone's size and shrunk to fit. On a small screen it fills the
  * room instead, because shrinking would make it too small to read and tap.
  */
-export default function Phone({ name, texts, booked, now }: { name: string; texts: DemoText[]; booked: boolean; now: Date }) {
+export default function Phone({
+  name,
+  texts,
+  booked,
+  now,
+  pageFor,
+}: {
+  name: string
+  texts: DemoText[]
+  booked: boolean
+  now: Date
+  /** Where a text's short link leads. */
+  pageFor: (url: string) => string
+}) {
   const [view, setView] = useState<'locked' | 'texts' | { url: string }>('locked')
   const [room, scale] = useFit(SIZE.width, SIZE.height)
   const [seen, setSeen] = useState(texts.length)
@@ -172,7 +185,7 @@ export default function Phone({ name, texts, booked, now }: { name: string; text
   }
   const follow = (url: string) => {
     setSeen(texts.length)
-    setView({ url })
+    setView({ url: pageFor(url) })
   }
 
   let screen: ReactNode

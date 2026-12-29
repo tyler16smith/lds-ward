@@ -207,15 +207,73 @@ export const whyNotSent = (error: string | null) =>
 /** The longest message a leader can type. Leaves room for the words added to a first text. */
 export const MAX_TEXT = 1200
 
-/** A text starts with who it's from, like "Relief Society: ". */
-export const signedText = (group: NumberGroup, body: string) => `${NUMBER_LABELS[group]}: ${body}`
+/** How many texts a leader's message can take, before the words a first text adds. */
+export const MAX_SEGMENTS = 3
+/** About what one text costs in dollars: Bird's price and the highest carrier fee. Checked December 29, 2026. */
+export const COST_PER_TEXT = 0.0085
 
-const saveNumber = (wardName: string, group: NumberGroup) =>
-  `Please save this number as ${wardName}${group === 'ward' ? '' : ` ${NUMBER_LABELS[group]}`}`
+/** Short, because these are in every text. */
+const SHORT_LABELS: Record<NumberGroup, string> = {
+  executive_secretary: 'Exec Sec',
+  elders_quorum: 'EQ',
+  relief_society: 'RS',
+  ward: 'Ward',
+}
+/** "Orchard 7th Ward" isn't followed by another "Ward". */
+const named = (smsName: string, group: NumberGroup, label: string) =>
+  group === 'ward' && /\bward$/i.test(smsName) ? smsName : `${smsName} ${label}`
 
-/** The first text someone gets from each number also says which ward this is and how to stop. */
-export const firstText = (wardName: string, group: NumberGroup, body: string) =>
-  `${signedText(group, body)}\n\n${saveNumber(wardName, group)}, and don't text private details. Reply STOP to opt out.`
+/** Who a text is from, like "Orchard 7th EQ". */
+export const senderName = (smsName: string, group: NumberGroup) => named(smsName, group, SHORT_LABELS[group])
+/** What members save a number as, like "Orchard 7th Elders Quorum". */
+export const contactName = (smsName: string, group: NumberGroup) => named(smsName, group, NUMBER_LABELS[group])
+
+export const STOP_LINE = 'Reply STOP to opt out.'
+/** How long before a number says how to stop again. */
+export const STOP_LINE_DAYS = 30
+
+const PLAIN: [RegExp, string][] = [
+  [/[\u2018\u2019\u201a\u2032]/g, "'"],
+  [/[\u201c\u201d\u201e\u2033]/g, '"'],
+  [/[\u2013\u2014\u2212]/g, '-'],
+  [/\u2026/g, '...'],
+  [/[\u00a0\u202f\u2009]/g, ' '],
+]
+/** Swaps curly quotes, long dashes and the like for the plain ones that fit in a normal text. */
+export const plainPunctuation = (text: string) => PLAIN.reduce((out, [fancy, plain]) => out.replace(fancy, plain), text)
+
+/** "Jane S." from "Jane Smith" or "Smith, Jane". */
+export function signature(name: string) {
+  const [last, rest] = name.split(',')
+  const words = (rest === undefined ? name : `${rest} ${last}`).trim().split(/\s+/)
+  return words.length > 1 ? `${words[0]} ${words.at(-1)![0].toUpperCase()}.` : words[0]
+}
+
+/** What someone's phone shows, from what a leader or a template says. The page's preview and the demo use this too. */
+export function wholeText(
+  body: string,
+  about: {
+    smsName: string
+    group: NumberGroup
+    /** The first text they get from this number. */
+    first: boolean
+    /** Whether this number has told them how to stop lately. */
+    toldStop: boolean
+    /** They're texting back and forth. */
+    talking?: boolean
+    /** They're in more than one ward, so every text says which. */
+    severalWards?: boolean
+    /** The leader who wrote it, unless it's a template's own words. */
+    author?: string | null
+  },
+) {
+  const { smsName, group, first, toldStop, talking = false, severalWards = false, author } = about
+  const from = `${senderName(smsName, group)}: `
+  if (talking && !first) return plainPunctuation(severalWards ? from + body : body)
+  const message = `${from}${body}${author ? ` - ${signature(author)}` : ''}`
+  const ending = first ? ` Save this number as ${contactName(smsName, group)}. ${STOP_LINE}` : toldStop ? '' : ` ${STOP_LINE}`
+  return plainPunctuation(message + ending)
+}
 
 // Bird's own lists for the United States. It answers these itself, and STOP blocks that number there too.
 const STOP_WORDS = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REVOKE', 'OPTOUT', 'OPT OUT']
@@ -304,8 +362,8 @@ export const ALERT_CONSENT =
   'Text me when someone replies to my texts. Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help.'
 
 /** Texts to leaders. They never quote a reply, because phones show texts on their lock screens. */
-export const alertsOnText = (wardName: string, group: NumberGroup) =>
-  `Reply alerts are on. We'll text you when someone replies. ${saveNumber(wardName, group)}. Reply STOP to opt out.`
+export const alertsOnText = (smsName: string, group: NumberGroup) =>
+  `Reply alerts are on. We'll text you when someone replies. Save this number as ${contactName(smsName, group)}. ${STOP_LINE}`
 export const alertText = (who: string, toThem: boolean, link: string) =>
   `${who} ${toThem ? 'replied to your text' : 'texted the ward'}. Read and answer: ${link}`
 export const moreAlertsText = (link: string) => `More people texted back. Read and answer: ${link}`

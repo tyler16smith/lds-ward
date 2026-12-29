@@ -17,6 +17,7 @@ import { signupFor } from '../signups.ts'
 import { textingMode, whyNotInTest } from '../sms.ts'
 import { isOptedOut, sendText, sharedNames } from '../texting.ts'
 import { inWard, type Ward } from '../ward.ts'
+import { checkWords, FREEFORM_OFF, freeformAllowed } from '../writing.ts'
 
 const ok = { ok: true } as const
 
@@ -264,13 +265,15 @@ export function registerMessageRoutes(app: Hono) {
       .where(inWard(textMessages, ward, eq(textMessages.threadId, id), wasKept))
       .orderBy(desc(at), desc(textMessages.id))
       .limit(MOST_MESSAGES)
-    return { ...thread, member, leaders, messages: messages.reverse(), blocked: whyNoReply({ agreed, optedOut, textedUs, turnedOff }) ?? whyNotInTest(ward, thread.mobile) }
+    return { ...thread, freeform: freeformAllowed(), member, leaders, messages: messages.reverse(), blocked: whyNoReply({ agreed, optedOut, textedUs, turnedOff }) ?? whyNotInTest(ward, thread.mobile) }
   })
 
   leaderRoute(app, 'POST /api/portal/messages/:id', 'messages', { input: replyInput }, async ({ id, body, user, ward }) => {
     if (textingMode(ward) === 'off') throw unavailable('Texting isn’t set up yet.')
     const presidency = presidencyOf(user.role)
     const thread = await threadById(ward, id, presidency)
+    if (!freeformAllowed()) throw conflict(FREEFORM_OFF)
+    checkWords(ward, body.body, { group: thread.group, author: user.name })
     const blocked = whyNoReply(thread) ?? whyNotInTest(ward, thread.mobile)
     if (blocked) throw conflict(`You can’t text them: ${NO_TEXT_REASONS[blocked]}.`)
     // If Bird refuses it, the conversation shows it wasn't sent and why.

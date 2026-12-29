@@ -169,6 +169,8 @@ Built. `CLAUDE.md` has the rules that came out of it.
 
 ## Phase 5: Templates and writing messages
 
+Built. The words are in `shared/templates.ts`, and `CLAUDE.md` has the rules that came out of it.
+
 **Format**
 
 | When | Text |
@@ -187,15 +189,17 @@ Built. `CLAUDE.md` has the rules that came out of it.
 Executive Secretary
 - appointment_invite: Please schedule a time with the bishopric: {link}
 - tithing_declaration: Tithing declaration is open. Pick a time: {link}
+- appointment_booked: You're booked for {date} at {time}. Details: {link}
 - appointment_reminder: Reminder: your appointment is {date} at {time}. Details: {link}
 - appointment_changed: Your appointment was changed. New time: {link}
 - appointment_canceled: Your {date} appointment is canceled. Rebook: {link}
 
 Elders Quorum and Relief Society
 - ministering_interview: Pick a time for a ministering interview: {link}
+- presidency_invite, for their other appointments: Please schedule a time with the presidency: {link}
 - ministering_reminder: A friendly reminder to reach out to those you minister to.
 - org_activity: You're invited to an activity {date} at {time}. Details: {link}
-- The appointment reminder, changed and canceled templates, for their own appointments
+- The appointment booked, reminder, changed and canceled templates, for their own appointments
 
 Ward
 - ward_activity: Ward activity {date} at {time}. Details: {link}
@@ -204,13 +208,12 @@ Ward
 - event_canceled: The event on {date} is canceled. Details: {link}
 - announcement: New ward announcement: {link}
 
-Confirming a booking still sends a text. Shorten today's wording to fit the same format.
-
 **Length**
 - GSM-7 is 160 characters, or 153 each when split. Unicode is 70, or 67 each. Characters like `€ [ ] { } \ ~ ^ |` count twice.
 - Convert curly quotes and long dashes to plain ones.
 - An unedited template fits in 1 segment, even with a 20-character ward name and the monthly STOP line. A first text can take 2.
-- Free-form messages stop at 3 segments, which is a setting.
+- Free-form messages stop at 3 segments (`MAX_SEGMENTS`), not counting what a first text adds.
+- `FREEFORM_SMS_ENABLED=off` leaves only unedited templates.
 
 **Writing**
 - Leaders start from a template or from scratch, and choose a category for a free-form message.

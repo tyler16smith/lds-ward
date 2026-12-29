@@ -20,7 +20,7 @@ import {
 import { LAST_WEEK, nextRepeat, repeatStart, upcomingInMonth, weekOf, whyNotNextOn } from '../shared/outreach.ts'
 import { addDays, addMonths, wardInstant, weekday } from '../shared/time.ts'
 import { bird, offline, startBird } from './bird.ts'
-import { call, json, leader, resetDatabase, signIn, signUpPhones } from './helpers.ts'
+import { call, json, leader, linkIn, resetDatabase, signIn, signUpPhones } from './helpers.ts'
 
 const START = '2027-01-15'
 const NEXT = '2027-04-15'
@@ -141,7 +141,7 @@ describe('a list that repeats', () => {
     const requestKey = randomUUID()
     for (let i = 0; i < 3; i++) expect((await save({}, { requestKey })).status).toBe(200)
     expect(await repeats()).toEqual([
-      { id: 1, body: 'Hello', audience: 'Everyone', months: 3, week: null, startsOn: START, nextOn: NEXT, afterNext: '2027-07-15', typeName: null, typeSlug: null, authorName: 'secretary', people: 3 },
+      { id: 1, body: 'Hello', template: null, audience: 'Everyone', months: 3, week: null, startsOn: START, nextOn: NEXT, afterNext: '2027-07-15', typeName: null, typeSlug: null, authorName: 'secretary', people: 3 },
     ])
     goTo('2027-04-14')
     expect(await run()).toMatchObject({ status: 200, handled: 0 })
@@ -237,7 +237,7 @@ describe('a list that repeats', () => {
     goTo('2027-03-15')
     await run()
     expect(bird.sent).toHaveLength(3)
-    expect(bird.sent[0].text).toMatch(/\/b\/\w+/)
+    expect(await linkIn(bird.sent[0].text)).toMatch(/\/b\/\w+$/)
   })
 
   it('tries again the next day when Bird is down, but not anyone who may have got one', async () => {

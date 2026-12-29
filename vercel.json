@@ -30,10 +30,12 @@
   ],
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/s/(.*)", "destination": "/api" },
     { "source": "/start", "destination": "/index.html" },
     { "source": "/demo", "destination": "/index.html" },
     { "source": "/texts", "destination": "/index.html" },
-    { "source": "/((?!api/|assets/).*)", "destination": "/ward.html" }
+    { "source": "/ended", "destination": "/index.html" },
+    { "source": "/((?!api/|assets/|s/).*)", "destination": "/ward.html" }
   ],
   "crons": [
     { "path": "/api/cron/daily", "schedule": "0 12 * * *" },
@@ -55,6 +57,10 @@
     },
     {
       "source": "/b/(.*)",
+      "headers": [{ "key": "Referrer-Policy", "value": "no-referrer" }]
+    },
+    {
+      "source": "/s/(.*)",
       "headers": [{ "key": "Referrer-Policy", "value": "no-referrer" }]
     },
     {

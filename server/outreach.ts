@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm'
-import { INVITE_DAYS, fillIn, hasBooked, sameName, type Outcome, type Person } from '../shared/outreach.ts'
-import { isBadNumber, numberForList, numbersOf, toMobile, usualCategory, whyNoText, type NumberGroup, type TextCategory, type TextStatus } from '../shared/texting.ts'
+import { fillIn, hasBooked, hasLink, INVITE_DAYS, sameName, senderOf, type Outcome, type Person } from '../shared/outreach.ts'
+import { isBadNumber, numbersOf, toMobile, whyNoText, type NumberGroup, type TextCategory, type TextStatus } from '../shared/texting.ts'
 import type { Recipient } from '../shared/contract.ts'
 import { db, rowsOf } from './db.ts'
 import { ownAppointments, type Presidency } from './presidency.ts'
@@ -14,15 +14,14 @@ import {
   outreachRecipients,
   textMessages,
 } from './schema.ts'
+import { daysFromNow, shortLink } from './links.ts'
 import { isSignedUp, signupsIn } from './signups.ts'
 import { sendText, stoppedAll, textedNumbers, whyNotNow } from './texting.ts'
 import { inviteToken } from './tokens.ts'
 import { whyNotInTest } from './sms.ts'
-import { inWard, wardUrl, type Ward } from './ward.ts'
+import { inWard, type Ward } from './ward.ts'
 
 type WardId = Pick<Ward, 'id'>
-
-export const inviteLink = (ward: Pick<Ward, 'slug'>, token: string) => wardUrl(ward, `/b/${token}`)
 
 /**
  * Everyone in a ward's directory, with whether one of these numbers can text them. The bishopric has two,
@@ -88,7 +87,7 @@ export async function directoryOf(ward: Ward, presidency: Presidency, numbers = 
   const [everyone, signups, texted, groups, inGroups] = await Promise.all([
     membersToText(ward, numbers),
     signupsIn(ward),
-    textedNumbers(ward, numbers),
+    textedNumbers(ward),
     db.select().from(heGroups).where(inWard(heGroups, ward)).orderBy(asc(heGroups.name)),
     db.select().from(heGroupMembers).where(inWard(heGroupMembers, ward)).orderBy(asc(heGroupMembers.name)),
   ])
@@ -103,7 +102,7 @@ export async function directoryOf(ward: Ward, presidency: Presidency, numbers = 
         organization: row.organization,
         blocked: whyNoText(row) ?? whyNotInTest(ward, row.mobile),
         ...offFor(row.mobile === null ? undefined : signups.get(row.mobile)),
-        textedBefore: row.mobile !== null && texted.has(row.mobile),
+        ...((row.mobile !== null && texted.get(row.mobile)) || { texted: [], toldStop: [] }),
         booked: booked.get(row.id) ?? [],
       }),
     ),
@@ -142,7 +141,7 @@ export async function invited(ward: WardId, token: string) {
     .innerJoin(outreach, eq(outreach.id, outreachRecipients.outreachId))
     .innerJoin(members, eq(members.id, outreachRecipients.memberId))
     .innerJoin(appointmentTypes, eq(appointmentTypes.id, outreach.typeId))
-    .where(inWard(outreachRecipients, ward, eq(outreachRecipients.token, token), gte(outreach.createdAt, since)))
+    .where(inWard(outreachRecipients, ward, eq(outreachRecipients.token, token), gte(outreach.createdAt, since), eq(outreach.linksOff, false)))
   // A booking needs a phone number, and this one has to come from their record.
   if (!row?.member.phone) return null
   const [already] = await db
@@ -204,12 +203,11 @@ async function claim(ward: WardId, listId: number) {
 const setRecipients = (ids: number[], values: Partial<typeof outreachRecipients.$inferInsert>) =>
   db.update(outreachRecipients).set(values).where(inArray(outreachRecipients.id, ids))
 
-type List = Pick<typeof outreach.$inferSelect, 'id' | 'body' | 'typeId' | 'createdBy' | 'organization'>
+type List = Pick<typeof outreach.$inferSelect, 'id' | 'body' | 'typeId' | 'page' | 'category' | 'createdBy' | 'organization' | 'template' | 'templateVersion' | 'edited'>
 
 /** Texts one person, after checking again that we may. */
 async function textRecipient(ward: Ward, list: List, id: number) {
-  const group = numberForList(list.organization, list.typeId)
-  const category = usualCategory(list.organization, list.typeId)
+  const { group, category } = senderOf(list)
   const [person] = await db
     .select({
       token: outreachRecipients.token,
@@ -229,10 +227,13 @@ async function textRecipient(ward: Ward, list: List, id: number) {
     await setRecipients([id], { status: 'skipped', skipReason: reason ?? 'unreadable' })
     return
   }
+  const page = list.typeId === null ? list.page : `/b/${person.token}`
+  const link = page && hasLink(list.body) ? await shortLink(ward, page, daysFromNow(INVITE_DAYS)) : undefined
   const status = await sendText({
     ward,
     mobile: person.mobile,
-    body: fillIn(list.body, { name: person.name, link: inviteLink(ward, person.token) }),
+    body: fillIn(list.body, { name: person.name, link }),
+    ...{ template: list.template, templateVersion: list.templateVersion, edited: list.edited },
     kind: 'list',
     category,
     authorId: list.createdBy,

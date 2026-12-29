@@ -94,7 +94,10 @@ export type TextMessage = Pick<
 export type TextMedia = { file: string; kind: 'image' | 'video' | 'other' }
 
 /** A list someone texted, and how it's going. */
-export type OutreachSummary = Pick<Row<typeof tables.outreach>, 'id' | 'body' | 'typeId' | 'audience' | 'createdAt'> & {
+export type OutreachSummary = Pick<
+  Row<typeof tables.outreach>,
+  'id' | 'body' | 'typeId' | 'page' | 'category' | 'template' | 'edited' | 'linksOff' | 'audience' | 'createdAt'
+> & {
   typeName: string | null
   authorName: string | null
   /** It went out by itself, and still repeats. */
@@ -102,7 +105,7 @@ export type OutreachSummary = Pick<Row<typeof tables.outreach>, 'id' | 'body' | 
 }
 
 /** A list that goes out again every few months. */
-export type RepeatSummary = Pick<Row<typeof tables.outreachRepeats>, 'id' | 'body' | 'audience' | 'months' | 'week' | 'startsOn' | 'nextOn'> & {
+export type RepeatSummary = Pick<Row<typeof tables.outreachRepeats>, 'id' | 'body' | 'template' | 'audience' | 'months' | 'week' | 'startsOn' | 'nextOn'> & {
   typeName: string | null
   typeSlug: string | null
   authorName: string | null
@@ -115,12 +118,19 @@ export type RepeatSummary = Pick<Row<typeof tables.outreachRepeats>, 'id' | 'bod
 /** Who can be texted, and about what. */
 export type OutreachDirectory = {
   mode: TextingMode
-  wardName: string
-  /** The start of every booking link. The rest is `tokenLength` characters. */
+  /** What texts call the ward. */
+  smsName: string
+  /** Who a message a leader wrote is signed by. Null if they were released. */
+  author: string | null
+  /** Whether leaders can write their own words, or only send the ready-made ones. */
+  freeform: boolean
+  /** The start of every link. The rest is `tokenLength` characters. */
   linkStart: string
   tokenLength: number
   people: Person[]
   types: Pick<AppointmentType, 'id' | 'slug' | 'name'>[]
+  /** From today on. */
+  events: Pick<Row<typeof tables.events>, 'id' | 'title' | 'date' | 'startTime'>[]
   groups: {
     id: number
     name: string
@@ -359,6 +369,8 @@ export type Api = Contract<{
       /** Who the number is linked to. The apartment comes from their home evening group. */
       member: (Pick<Member, 'phone' | 'mobile' | 'email' | 'organization'> & { apartment: string | null; callings: string[] }) | null
       messages: TextMessage[]
+      /** Whether leaders can write their own words right now. */
+      freeform: boolean
       /** Why nobody can answer, or null if they can. */
       blocked: NoTextReason | null
     }
@@ -394,11 +406,15 @@ export type Api = Contract<{
     }
   }
   'POST /api/portal/outreach/:id/stop': { res: Ok }
+  /** Turns off its booking links. */
+  'DELETE /api/portal/outreach/:id/links': { res: Ok }
   'POST /api/portal/outreach/repeats/:id/skip': { body: Input<typeof inputs.skipInput>; res: Ok }
   /** Everything about it that can be changed. The directory is that of whoever it goes out for, which may not be the reader. */
   'GET /api/portal/outreach/repeats/:id': {
     res: {
-      repeat: Pick<Row<typeof tables.outreachRepeats>, 'id' | 'body' | 'typeId' | 'rule' | 'months' | 'week' | 'startsOn' | 'nextOn' | 'organization'>
+      repeat: Pick<Row<typeof tables.outreachRepeats>, 
+        'id' | 'body' | 'typeId' | 'page' | 'category' | 'template' | 'edited' | 'rule' | 'months' | 'week' | 'startsOn' | 'nextOn' | 'organization'
+      >
       directory: OutreachDirectory
     }
   }

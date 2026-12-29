@@ -7,7 +7,7 @@ import { createDemoWard, DEMO_TYPE } from '../src/lib/demoWard.ts'
 beforeEach(() => void vi.useFakeTimers({ now: new Date('2027-03-10T06:00:00Z') }))
 afterEach(() => void vi.useRealTimers())
 
-const body = 'Hi {first name}, choose a time here: {booking link}'
+const body = 'Hi {first name}, choose a time here: {link}'
 
 function start() {
   const ward = createDemoWard({ origin: 'https://example.com' })
@@ -25,7 +25,8 @@ function start() {
     }
     return id
   }
-  const token = () => /\/b\/(\w+)/.exec(ward.state().texts.findLast((t) => t.body.includes('/b/'))!.body)![1]
+  const invites = () => ward.state().texts.flatMap((t) => /\/b\/(\w+)$/.exec(ward.pageFor(/\S+\/s\/\w+/.exec(t.body)?.[0] ?? ''))?.[1] ?? [])
+  const token = () => invites().at(-1)!
   async function book() {
     const { times } = await call('GET /api/appointments/slots', { query: { type: DEMO_TYPE } })
     // Far enough away for a reminder the day before.
@@ -42,7 +43,7 @@ it('goes from a list to a booking, a reminder and a second list', async () => {
   const id = await send(everyone.map((p) => p.id))
 
   // The same words as a real first text.
-  expect(ward.state().texts[0].body).toMatch(/^Executive Secretary: Hi Abby, .*\n\nPlease save this number as Sample Ward Executive Secretary, and don't text private details\. Reply STOP to opt out\.$/)
+  expect(ward.state().texts[0].body).toMatch(/^Sample Ward Exec Sec: Hi Abby, .* - \S+ \w\. Save this number as Sample Ward Executive Secretary\. Reply STOP to opt out\.$/)
   expect(ward.state().step).toBe('open')
   await call('GET /api/invite/:token', { token: token() })
   expect(ward.state().step).toBe('book')
@@ -50,7 +51,7 @@ it('goes from a list to a booking, a reminder and a second list', async () => {
   await book()
   expect(ward.state()).toMatchObject({ step: 'booked', reminder: 'day' })
   await vi.advanceTimersByTimeAsync(2000)
-  expect(ward.state().texts.at(-1)!.body).toMatch(/^Executive Secretary: You're set with /)
+  expect(ward.state().texts.at(-1)!.body).toMatch(/^Sample Ward Exec Sec: You're booked for /)
 
   await vi.advanceTimersByTimeAsync(60_000)
   const { recipients } = await call('GET /api/portal/outreach/:id', { id })
@@ -63,7 +64,7 @@ it('goes from a list to a booking, a reminder and a second list', async () => {
   ward.skipToReminder()
   await vi.advanceTimersByTimeAsync(2000)
   expect(ward.state()).toMatchObject({ step: 'reminded', skips: 1 })
-  expect(ward.state().texts.at(-1)!.body).toMatch(/^Executive Secretary: Reminder: your appointment with /)
+  expect(ward.state().texts.at(-1)!.body).toMatch(/^Sample Ward Exec Sec: Reminder: your appointment is /)
 
   // The phone becomes someone who's on the new list.
   await send(left.map((r) => r.memberId))
@@ -92,7 +93,7 @@ it('moves and cancels, and won’t book a time twice', async () => {
   expect((await call('GET /api/appointments/manage/:token', { token })).startsAt).toBe(next.startsAt)
   await call('DELETE /api/appointments/manage/:token', { token })
   await vi.advanceTimersByTimeAsync(2000)
-  expect(ward.state().texts.at(-1)!.body).toMatch(/is cancelled\. Book again: /)
+  expect(ward.state().texts.at(-1)!.body).toMatch(/is canceled\. Rebook: /)
 })
 
 it('answers nothing else, instead of asking the real server', async () => {

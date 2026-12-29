@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { registerAccountRoutes } from './routes/accounts.ts'
 import { registerCalendarRoutes } from './routes/calendars.ts'
+import { registerLinkRoutes } from './routes/links.ts'
 import { registerMessageRoutes } from './routes/messages.ts'
 import { registerOutreachRoutes } from './routes/outreach.ts'
 import { registerCallingRoutes } from './routes/callings.ts'
@@ -47,6 +48,7 @@ registerPortalRoutes(app)
 registerCallingRoutes(app)
 registerScheduleRoutes(app)
 registerCalendarRoutes(app)
+registerLinkRoutes(app)
 registerMessageRoutes(app)
 registerOutreachRoutes(app)
 registerTextRoutes(app)

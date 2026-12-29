@@ -1,45 +1,53 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  BOOKING_LINK,
   canSendList,
   fillIn,
   FIRST_NAME,
   blockedFrom,
   hasBooked,
-  hasBookingLink,
+  hasDate,
+  hasLink,
   inGroup,
   isChosen,
+  LINK,
   LIST_HOURS,
   measure,
   nextRepeat,
   noAnswer,
-  plainPunctuation,
   previewFor,
   REPEAT_MONTHS,
   repeatStart,
   retriesSince,
   sameName,
   SKIP_REASONS,
-  templateFor,
   unknownBlanks,
   upcomingInMonth,
   weekOf,
   wentOut,
   whyNotNextOn,
-  usualSender,
+  senderOf,
+  whyTooLong,
 } from '../../../shared/outreach.ts'
 import { presidencyOf, type Role } from '../../../shared/permissions.ts'
+import { otherLinks, pageAbout, seemsAbout, templateForType, templateOf, templatesFor, type TemplateKey } from '../../../shared/templates.ts'
 import {
+  CATEGORY_LABELS,
+  COST_PER_TEXT,
   MAX_TEXT,
   NO_TEXT_REASONS,
   ORGANIZATION_LABELS,
   ORGANIZATIONS,
+  plainPunctuation,
+  signature,
+  TEXT_CATEGORIES,
+  usualCategory,
   whyNotSent,
   type NoTextReason,
+  type TextCategory,
   type TextingMode,
 } from '../../../shared/texting.ts'
-import { addDays, addMonths, daysBetween, wardInstant, wardToday, weekday } from '../../../shared/time.ts'
+import { addDays, addMonths, daysBetween, sayDate, sayTime, wardInstant, wardToday, weekday } from '../../../shared/time.ts'
 import {
   ActionButton,
   Badge,
@@ -80,7 +88,10 @@ const every = (months: number) => (months === 1 ? 'every month' : months === 12 
 const sentence = (text: string) => text[0].toUpperCase() + text.slice(1)
 const longDate = (iso: string) => formatDate(iso, { weekday: undefined, year: 'numeric' })
 const dayAndDate = (iso: string) => formatDate(iso, { year: 'numeric' })
-const typeOr = (typeName: string | null) => typeName ?? 'Message'
+const titleOf = ({ typeName, template }: { typeName: string | null; template: TemplateKey | null }) =>
+  typeName ?? (template && templateOf(template).label) ?? 'Message'
+/** "$0.43", or less than a cent as "$0.01". */
+const dollars = (amount: number) => `$${Math.max(0.01, amount).toFixed(2)}`
 
 const modeNote: Record<TextingMode, string | null> = {
   on: null,
@@ -99,41 +110,72 @@ function ModeNote({ mode }: { mode: TextingMode }) {
  * What a list starts with. `typeId` is the one choice of what it's about: the message, what the link books, and who has
  * already booked. An empty `since` texts those who booked too.
  */
-type Draft = { who: string; picked: number[]; body: string; typeId: string; since: string; followUpTo?: string }
+type Draft = {
+  who: string
+  picked: number[]
+  /** Null is a message written from scratch. */
+  template: TemplateKey | null
+  body: string
+  category: TextCategory | null
+  typeId: string
+  eventId: string
+  date: string
+  since: string
+  followUpTo?: string
+}
 
 /** How far back a new list looks for people who already booked. */
 const LOOK_BACK_DAYS = 180
 const usualSince = () => addDays(wardToday(pretend?.now()), -LOOK_BACK_DAYS)
 
-/** A plain message, or the template for a type in the address, like ?new=1&type=tithing. */
-function firstDraft(role: Role, { types }: Directory, slug: string | null): Draft {
+/** The first message a leader can send, or the one for a type in the address, like ?new=1&type=tithing. */
+function firstDraft(role: Role, { types, freeform }: Directory, slug: string | null): Draft {
   const type = types.find((t) => t.slug === slug)
+  const presidency = presidencyOf(role)
+  const template = type ? templateForType(type.slug, presidency) : freeform ? null : templatesFor(presidency)[0]
   return {
     who: 'all',
     picked: [],
-    body: type ? templateFor(type.slug, presidencyOf(role)) : '',
+    template,
+    body: template ? templateOf(template).body : '',
+    category: null,
     typeId: String(type?.id ?? ''),
+    eventId: '',
+    date: '',
     since: usualSince(),
   }
 }
 
+/** A saved message, to change or send again. An event that's over isn't in the menu anymore, so a new one is chosen. */
+function savedMessage({ body, template, edited, category, page }: Pick<Results, 'body' | 'template' | 'edited' | 'category' | 'page'>) {
+  const { eventId, date } = pageAbout(page)
+  return {
+    template,
+    // Its date and time are filled in, so an unedited one goes back to its blanks.
+    body: template && edited === false ? templateOf(template).body : body,
+    category,
+    eventId: String(eventId ?? ''),
+    date: date ?? '',
+  }
+}
+
 /** A repeating list as it was saved. */
-const savedDraft = ({ rule, body, typeId }: Editing): Draft => ({
-  who: rule.who,
-  picked: rule.changed,
-  body,
-  typeId: String(typeId ?? rule.notBooked ?? ''),
-  since: rule.notBooked === null ? '' : addDays(wardToday(pretend?.now()), -rule.withinDays),
+const savedDraft = (saved: Editing): Draft => ({
+  ...savedMessage(saved),
+  who: saved.rule.who,
+  picked: saved.rule.changed,
+  typeId: String(saved.typeId ?? saved.rule.notBooked ?? ''),
+  since: saved.rule.notBooked === null ? '' : addDays(wardToday(pretend?.now()), -saved.rule.withinDays),
 })
 
 const FOLLOW_UP = 'Haven’t booked yet: '
 const AGAIN = 'Texted again: '
 
 /** The same message, to those who haven't booked. */
-const againDraft = ({ recipients, body, typeId, audience, createdAt }: Results): Draft => ({
+const againDraft = ({ recipients, typeId, audience, createdAt, ...message }: Results): Draft => ({
+  ...savedMessage(message),
   who: 'picked',
   picked: recipients.filter((r) => !r.booked).map((r) => r.memberId),
-  body,
   typeId: String(typeId ?? ''),
   since: typeId === null ? usualSince() : wardToday(new Date(createdAt)),
   followUpTo: (typeId === null ? AGAIN : FOLLOW_UP) + audience.replace(FOLLOW_UP, '').replace(AGAIN, ''),
@@ -272,14 +314,18 @@ function Compose({
   role: Role
   onSaved: (id: number) => void
 }) {
-  const { types, groups, wardName, linkStart, tokenLength, mode } = directory
+  const { types, groups, events, smsName, author, freeform, linkStart, tokenLength, mode } = directory
   const [who, setWho] = useState(draft.who)
   // The people whose box was changed: added when picking names, left out otherwise.
   const [changed, setChanged] = useState(() => new Set(draft.picked))
   const [since, setSince] = useState(draft.since)
   const [search, setSearch] = useState('')
   const [body, setBody] = useState(draft.body)
+  const [template, setTemplate] = useState(draft.template)
+  const [chosenCategory, setCategory] = useState(draft.category)
   const [typeId, setTypeId] = useState(draft.typeId)
+  const [eventId, setEventId] = useState(events.some((e) => String(e.id) === draft.eventId) ? draft.eventId : '')
+  const [date, setDate] = useState(draft.date)
   // What a template took the place of, so it can be brought back.
   const [replaced, setReplaced] = useState<string | null>(null)
   const [tester, setTester] = useState(() => {
@@ -310,10 +356,16 @@ function Compose({
     { value: 'picked', label: 'Pick names' },
   ]
   const about = types.find((t) => String(t.id) === typeId)
-  const linked = hasBookingLink(body)
+  const started = template ? templateOf(template) : null
+  const words = plainPunctuation(body.trim())
+  const edited = words !== started?.body
+  const linked = hasLink(body)
   const type = linked ? about : undefined
+  const event = events.find((e) => String(e.id) === eventId)
   // Which number it goes from, and what it's about, decide who turned it off.
-  const sender = usualSender(presidency, type?.id ?? null)
+  const typeToBook = type?.id ?? null
+  const category = started && !edited ? started.category : (chosenCategory ?? started?.category ?? usualCategory(presidency, typeToBook))
+  const sender = senderOf({ organization: presidency, typeId: typeToBook, category })
   const everyone = directory.people.map((p) => ({ ...p, blocked: blockedFrom(p, sender) }))
   const group = everyone.filter((p) => inGroup(p, who, groups))
   const matching = group.filter((p) => !about || !since || !hasBooked(p, about.id, wardInstant(since, '00:00')))
@@ -337,25 +389,47 @@ function Compose({
   // What
   const link = linkStart + 'x'.repeat(tokenLength)
   const example = chosen[0]
-  const sizes = chosen.map((p) => measure(previewFor(body, p, { wardName, group: sender.group, link })))
+  const signer = edited ? author : null
+  const day = event?.date ?? date
+  const filled = fillIn(words, {
+    date: day ? sayDate(wardInstant(day, '12:00')) : undefined,
+    time: event ? (event.startTime ? sayTime(wardInstant(event.date, event.startTime)) : null) : undefined,
+  })
+  const preview = (p: Pick<Person, 'name' | 'texted' | 'toldStop'>) =>
+    previewFor(filled, p, { smsName, group: sender.group, link, author: signer })
+  const sizes = chosen.map((p) => measure(preview(p)))
   const billed = sizes.reduce((total, s) => total + s.texts, 0)
-  const written = measure(fillIn(body, { name: 'Sam', link }))
-  const plain = plainPunctuation(body)
+  const written = measure(fillIn(filled, { name: 'Sam', link }))
 
-  const suggested = about ? templateFor(about.slug, presidency) : ''
-
-  /** Puts in the message for a type, keeping what a leader wrote so it can come back. */
-  function fillFor(value: string) {
-    const next = types.find((t) => String(t.id) === value)
-    if (body.trim() && body !== suggested) setReplaced(body)
-    setBody(next ? templateFor(next.slug, presidency) : '')
+  /** Puts in other words, keeping what a leader wrote so it can come back. */
+  function replaceWith(next: string) {
+    if (body.trim() && edited) setReplaced(body)
+    setBody(next)
   }
 
-  function chooseType(value: string) {
+  function chooseTemplate(value: string) {
+    const key = (value || null) as TemplateKey | null
     // The menu also reports a choice that was already on, which mustn't erase anything.
-    if (value === typeId) return
-    fillFor(value)
-    setTypeId(value)
+    if (key === template) return
+    const next = key ? templateOf(key) : null
+    replaceWith(next?.body ?? '')
+    setTemplate(key)
+    if (next?.needs !== 'type') setTypeId('')
+    else {
+      const usual = types.find((t) => templateForType(t.slug, presidency) === key)
+      setTypeId(String(usual?.id ?? ''))
+    }
+    if (next?.needs !== 'event') setEventId('')
+    if (next?.needs !== 'date') setDate('')
+    if (next?.needs === 'event' || next?.needs === 'date') setRepeat({ ...repeat, months: '' })
+  }
+
+  /** What the link opens, for a message written from scratch: "type:3" or "event:5". */
+  function chooseTarget(value: string) {
+    const [kind, id = ''] = value.split(':')
+    setTypeId(kind === 'type' ? id : '')
+    setEventId(kind === 'event' ? id : '')
+    if (kind === 'event') setRepeat({ ...repeat, months: '' })
   }
 
   function insert(blank: string) {
@@ -365,7 +439,9 @@ function Compose({
   }
 
   // Repeat
-  const months = REPEAT_MONTHS.find((m) => String(m) === repeat.months)
+  // An event only happens once.
+  const once = eventId !== '' || started?.needs === 'event' || date !== ''
+  const months = once ? undefined : REPEAT_MONTHS.find((m) => String(m) === repeat.months)
   // A date would fall behind, so each time looks back the same number of days.
   const today = wardToday(pretend?.now())
   const withinDays = about && since ? Math.max(0, daysBetween(since, today)) : 0
@@ -380,13 +456,38 @@ function Compose({
 
   // Send
   const unknown = unknownBlanks(body)
-  const messageProblem = !body.trim()
+  const [elsewhere] = otherLinks(words, new URL(linkStart).host)
+  const messageProblem = !words
     ? 'Write a message first.'
     : unknown.length > 0
-      ? `We can’t fill in ${unknown.join(', ')}. Use ${FIRST_NAME} or ${BOOKING_LINK}.`
-      : linked && !type
-        ? 'Choose what to invite them to book, or take out the booking link.'
-        : null
+      ? `We can’t fill in ${unknown.join(', ')}. Use ${FIRST_NAME} or ${LINK}.`
+      : started?.needs === 'event' && !event
+        ? 'Choose the event.'
+        : started?.needs === 'date' && !date
+          ? 'Choose the date.'
+          : started?.needs === 'type' && !about
+            ? 'Choose what to invite them to book.'
+            : hasDate(filled)
+              ? 'Type the date and time, or choose an event.'
+              : linked && !about && !event && !date && !started?.page
+                ? 'Choose what the link opens, or take it out.'
+                : elsewhere
+                  ? `Texts can only link to this site, so take out ${elsewhere}.`
+                  : edited && !freeform
+                    ? 'Only the ready-made messages can be sent right now, without changes.'
+                    : edited
+                      ? whyTooLong(filled, { smsName, group: sender.group, author: signer })
+                      : null
+  const warnings = edited ? seemsAbout(words) : []
+  /** What the server needs to know about the message, wherever it's going. */
+  const message = {
+    ...{ body: words, template },
+    // Direct messages are only ever typed in a conversation.
+    category: category === 'direct' ? null : category,
+    typeId: typeToBook,
+    eventId: event?.id ?? null,
+    date: date || null,
+  }
   const problem = editing
     ? (who === 'picked' && changed.size === 0 && 'Choose at least one person.') || messageProblem || dateProblem
     : (mode === 'off' && modeNote.off) || (chosen.length === 0 && 'Choose at least one person.') || messageProblem || dateProblem || (!canSendList(pretend?.now()) && LIST_HOURS)
@@ -403,13 +504,12 @@ function Compose({
       if (!settings) return
       await api('PUT /api/portal/outreach/repeats/:id', {
         id: editing.id,
-        body: { body: body.trim(), typeId: type?.id ?? null, ...settings, was: editing.nextOn },
+        body: { ...message, ...settings, was: editing.nextOn },
       })
       return onSaved(editing.id)
     }
     const content = {
-      body: body.trim(),
-      typeId: type?.id ?? null,
+      ...message,
       audience,
       memberIds: chosen.map((p) => p.id),
       repeat: settings || null,
@@ -426,15 +526,65 @@ function Compose({
       <ModeNote mode={mode} />
 
       <Card className="grid gap-4">
-        <h2 className="text-2xl">Who</h2>
+        <h2 className="text-2xl">What</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <Select
-            label="Invite them to book"
-            value={typeId}
-            options={[{ value: '', label: 'Nothing, just a message' }, ...types.map((t) => ({ value: t.id, label: t.name }))]}
-            onChange={chooseType}
-            hint={types.length === 0 ? 'Nobody holds an appointment type yet. The bishopric or a secretary can add one under Schedules.' : undefined}
+            label="Start from"
+            value={template ?? ''}
+            options={[
+              ...templatesFor(presidency).map((key) => ({ value: key, label: templateOf(key).label! })),
+              ...(freeform ? [{ value: '', label: 'Write my own' }] : []),
+            ]}
+            onChange={chooseTemplate}
           />
+          {started?.needs === 'type' && (
+            <Select
+              label="Invite them to book"
+              value={typeId}
+              options={types.map((t) => ({ value: t.id, label: t.name }))}
+              onChange={setTypeId}
+              hint={types.length === 0 ? 'Nobody holds an appointment type yet. The bishopric or a secretary can add one under Schedules.' : undefined}
+            />
+          )}
+          {started?.needs === 'event' && (
+            <Select
+              label="Event"
+              value={eventId}
+              options={events.map((e) => ({ value: e.id, label: `${e.title}, ${formatDate(e.date)}` }))}
+              onChange={setEventId}
+              hint={events.length === 0 ? 'Nothing is coming up on the calendar. Add the event there first.' : undefined}
+            />
+          )}
+          {started?.needs === 'date' && (
+            <TextField label="Date" type="date" min={wardToday(pretend?.now())} value={date} onChange={(e) => setDate(e.target.value)} hint="The link opens this day on the calendar." required />
+          )}
+          {!started && (
+            <Select
+              label="Link to"
+              value={typeId ? `type:${typeId}` : eventId ? `event:${eventId}` : ''}
+              options={[
+                { value: '', label: 'Nothing' },
+                ...types.map((t) => ({ value: `type:${t.id}`, label: `Book: ${t.name}` })),
+                ...events.map((e) => ({ value: `event:${e.id}`, label: `${e.title}, ${formatDate(e.date)}` })),
+              ]}
+              onChange={chooseTarget}
+            />
+          )}
+          {edited && (
+            <Select
+              label="What it’s about"
+              value={category}
+              options={TEXT_CATEGORIES.filter((c) => c !== 'direct').map((c) => ({ value: c, label: CATEGORY_LABELS[c] }))}
+              onChange={(value) => setCategory(value as TextCategory)}
+              hint="People can turn each kind off, so choose the closest one."
+            />
+          )}
+        </div>
+      </Card>
+
+      <Card className="grid gap-4">
+        <h2 className="text-2xl">Who</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
           <Select
             label="Text"
             value={who}
@@ -514,16 +664,19 @@ function Compose({
             maxLength={MAX_TEXT}
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            hint="Phones show texts on their lock screens, so don’t say what an interview is about."
+            readOnly={!freeform}
+            hint="Phones show texts on their lock screens. Don’t mention anything private, like worthiness, money, health or temple recommends."
             required
           />
           <div className="mt-2 flex flex-wrap gap-2">
-            <Button variant="chip" onClick={() => insert(FIRST_NAME)}>
-              Add first name
-            </Button>
-            {about && (
-              <Button variant="chip" onClick={() => insert(BOOKING_LINK)}>
-                Add booking link
+            {freeform && (
+              <Button variant="chip" onClick={() => insert(FIRST_NAME)}>
+                Add first name
+              </Button>
+            )}
+            {freeform && (about || event || date || started?.page) && !linked && (
+              <Button variant="chip" onClick={() => insert(LINK)}>
+                Add link
               </Button>
             )}
             {replaced !== null ? (
@@ -537,28 +690,34 @@ function Compose({
                 Bring back what I wrote
               </Button>
             ) : (
-              about &&
-              body !== suggested && (
-                <Button variant="ghost" onClick={() => fillFor(typeId)}>
-                  Use the suggested message
+              started &&
+              edited && (
+                <Button variant="ghost" onClick={() => replaceWith(started.body)}>
+                  Use the ready-made message
                 </Button>
               )
             )}
           </div>
         </div>
+        {warnings.length > 0 && (
+          <Notice>
+            This looks like it’s about {warnings.join(' and ')}. People signed up for ward news, not that, and it can get our numbers blocked.
+          </Notice>
+        )}
         {type && <NoTimesWarning key={type.slug} slug={type.slug} />}
         {body.trim() && (
           <div>
             <h3 className="text-lg">{example ? `What ${example.name} will see` : 'What they’ll see'}</h3>
             <p className="mt-2 max-w-md rounded-card rounded-bl-md bg-subtle px-4 py-2.5 wrap-anywhere whitespace-pre-line">
-              {previewFor(body.trim(), example ?? { name: 'Sam', textedBefore: false }, { wardName, group: sender.group, link })}
+              {preview(example ?? { name: 'Sam', texted: [], toldStop: [] })}
             </p>
             {example && (
               <p className="mt-2 text-sm text-muted">
                 {sizes[0].length} characters, sent as {sizes[0].texts === 1 ? '1 text' : `${sizes[0].texts} texts`}.
-                {chosen.length > 1 && ` About ${billed} texts for everyone.`}
-                {linked && ' Everyone’s link is their own.'}
-                {chosen.some((p) => !p.textedBefore) && ' A first text also asks them to save the number and says how to stop.'}
+                {` About ${billed === 1 ? '1 text' : `${billed} texts`} in all, or ${dollars(billed * COST_PER_TEXT)}.`}
+                {type && ' Everyone’s link is their own.'}
+                {signer && ` It’s signed “${signature(signer)}” because you wrote it.`}
+                {chosen.some((p) => !p.texted.includes(sender.group)) && ' A first text also asks them to save the number and says how to stop.'}
               </p>
             )}
           </div>
@@ -569,11 +728,6 @@ function Compose({
               {written.unusual.join(' ')} {written.unusual.length === 1 ? 'makes' : 'make'} each text hold 70 characters
               instead of 160, so it costs more to send.
             </p>
-            {plain !== body && (
-              <Button variant="ghost" className="mt-1 -ml-3" onClick={() => setBody(plain)}>
-                Use plain punctuation
-              </Button>
-            )}
           </Notice>
         )}
       </Card>
@@ -601,7 +755,7 @@ function Compose({
               if (messageProblem) throw new Error(messageProblem)
               if (!tester) throw new Error('Choose yourself first.')
               await api('POST /api/portal/outreach/test', {
-                body: { body: body.trim(), typeId: type?.id ?? null, memberId: Number(tester) },
+                body: { ...message, memberId: Number(tester) },
               })
               setTested(true)
             }}
@@ -614,11 +768,15 @@ function Compose({
                 Test sent.{' '}
               </span>
             )}
-            Your name is here if you’re under Members and agreed to texts. The test has the ordinary booking link.
+            Your name is here if you’re under Members and agreed to texts.{type && ' The test has the ordinary booking link.'}
           </p>
         </div>
         <div className="grid gap-4 border-t border-edge pt-4 sm:grid-cols-2">
-          <RepeatFields value={repeat} onChange={setRepeat} from={editing?.startsOn ?? today} today={today} isNew={!editing} />
+          {once ? (
+            <p className="text-sm text-muted sm:col-span-2">It’s about one day, so it can’t repeat.</p>
+          ) : (
+            <RepeatFields value={repeat} onChange={setRepeat} from={editing?.startsOn ?? today} today={today} isNew={!editing} />
+          )}
           {repeatHint && <p className="text-sm text-muted sm:col-span-2">{repeatHint}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-3 border-t border-edge pt-4">
@@ -637,7 +795,7 @@ function Compose({
               variant="primary"
               label={`Text ${people(chosen.length)}`}
               title={`Text ${people(chosen.length)} now${months ? `, and again ${rhythm({ months, week, nextOn })}` : ''}?`}
-              detail={`Each person gets their own text, and replies come to Messages. Texts can’t be taken back.${
+              detail={`${who === 'all' && !presidency ? 'This goes to the whole ward. ' : ''}Each person gets their own text, and replies come to Messages. Texts can’t be taken back.${
                 months ? ` The next one goes out by itself on ${dayAndDate(nextOn)}.` : ''
               }`}
               confirmLabel="Send now"
@@ -657,6 +815,7 @@ function ComposeSkeleton({ last = 'Send' }: { last?: string }) {
   return (
     <div className="grid gap-6">
       {[
+        { title: 'What', height: 'h-20' },
         { title: 'Who', height: 'h-80' },
         { title: 'Message', height: 'h-120' },
         { title: last, height: 'h-60' },
@@ -929,7 +1088,7 @@ function OneList({ id, startNow, onStarted }: { id: number; startNow: boolean; o
     <Page
       wide
       back={back}
-      title={list ? typeOr(list.typeName) : 'List'}
+      title={list ? titleOf(list) : 'List'}
       action={
         list?.recipients.some((r) => !r.booked) &&
         list.recipients.every((r) => r.outcome !== 'waiting') && (
@@ -948,6 +1107,24 @@ function OneList({ id, startNow, onStarted }: { id: number; startNow: boolean; o
                   {data.audience}. {data.authorName ?? 'A former leader'}, {formatInstant(data.createdAt)}
                 </p>
                 <p className="mt-2 wrap-anywhere whitespace-pre-line">{data.body}</p>
+                {data.linksOff ? (
+                  <p className="mt-2 text-sm text-muted">Its booking links are turned off.</p>
+                ) : (
+                  data.typeId !== null && (
+                    <div className="mt-2 -ml-3">
+                      <ConfirmButton
+                      label="Turn off its links"
+                      title="Turn off this list’s booking links?"
+                      detail="Everyone who opens one will see that it stopped working. You can’t turn them back on. Appointments already booked stay."
+                      confirmLabel="Turn them off"
+                      onConfirm={async () => {
+                        await api('DELETE /api/portal/outreach/:id/links', { id })
+                        reload()
+                      }}
+                      />
+                    </div>
+                  )
+                )}
               </Card>
               <ResultList list={data} />
             </>
@@ -970,7 +1147,7 @@ function Repeats({ repeats, reload }: { repeats: Repeat[]; reload: () => void })
         {repeats.map((r) => (
           <ListItem
             key={r.id}
-            title={`${typeOr(r.typeName)}, ${rhythm(r)}`}
+            title={`${titleOf(r)}, ${rhythm(r)}`}
             detail={
               <>
                 <span className="block">
@@ -1047,7 +1224,7 @@ function AllLists() {
                 {lists.map((list) => (
                   <ListItem
                     key={list.id}
-                    title={typeOr(list.typeName)}
+                    title={titleOf(list)}
                     detail={
                       <>
                         <span className="block">

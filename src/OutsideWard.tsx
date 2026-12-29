@@ -6,6 +6,7 @@ import { lazyPage } from './lib/lazyPage'
 // Someone at their own ward's site never sees these, so they don't download them.
 const FindTextsPage = lazyPage(() => import('./pages/FindTextsPage'))
 const LandingPage = lazyPage(() => import('./pages/LandingPage'))
+const LinkEndedPage = lazyPage(() => import('./pages/LinkEndedPage'))
 const OldAddressPage = lazyPage(() => import('./pages/OldAddressPage'))
 const StartWardPage = lazyPage(() => import('./pages/StartWardPage'))
 
@@ -17,6 +18,7 @@ export default function OutsideWard() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/start" element={<StartWardPage />} />
         <Route path="/texts" element={<FindTextsPage />} />
+        <Route path="/ended" element={<LinkEndedPage />} />
         <Route path="*" element={<OldAddressPage />} />
       </Routes>
     </Suspense>

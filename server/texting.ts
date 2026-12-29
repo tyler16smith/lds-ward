@@ -2,14 +2,15 @@ import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, lte, notInArray, or, 
 import type { PgColumn } from 'drizzle-orm/pg-core'
 import { HTTPException } from 'hono/http-exception'
 import {
-  firstText,
   isBadNumber,
   numberFor,
   OPTED_OUT,
   remindersFor,
-  signedText,
+  STOP_LINE,
+  STOP_LINE_DAYS,
   TEXT_STEPS,
   toMobile,
+  wholeText,
   type NumberGroup,
   type Organization,
   type TextCategory,
@@ -22,11 +23,13 @@ import { after } from './after.ts'
 import { pushAppointments } from './calendars.ts'
 import { db, rowsOf } from './db.ts'
 import { stage } from './host.ts'
+import { shortLink } from './links.ts'
 import { limit, type Limit } from './rate-limit.ts'
-import { appointments, leaders, members, settings, textMessages, textStops, textThreads, wards } from './schema.ts'
-import { whyNotSignedUp } from './signups.ts'
+import { appointments, leaders, members, portalUsers, textMessages, textStops, textThreads, wards } from './schema.ts'
+import { wardsOf, whyNotSignedUp } from './signups.ts'
 import { canText, isReal, sendSms } from './sms.ts'
-import { inWard, wardColumns, wardUrl, type Ward } from './ward.ts'
+import { inWard, smsNameOf, wardColumns, type Ward } from './ward.ts'
+import { mayGo } from './writing.ts'
 
 type Appointment = typeof appointments.$inferSelect
 type WardId = Pick<Ward, 'id'>
@@ -221,35 +224,76 @@ const gotOne = and(eq(textMessages.direction, 'out'), notInArray(textMessages.st
 /** When a text went, or will go. */
 const wentAt = sql`COALESCE(${textMessages.sendAt}, ${textMessages.createdAt})`
 
-/** People who have had a text from every one of these numbers, so their next one doesn't need an introduction. */
-export async function textedNumbers(ward: WardId, groups: NumberGroup[]) {
+/** Whether a text said how to stop, less than a month before another one goes. */
+const saidStop = (before: Date) =>
+  sql`${textMessages.body} LIKE ${`%${STOP_LINE}%`} AND ${wentAt} > ${before.toISOString()}::timestamptz - make_interval(days => ${STOP_LINE_DAYS}::int) AND ${wentAt} <= ${before.toISOString()}::timestamptz`
+
+/** Which of our numbers have texted each phone in a ward, and which said how to stop lately. */
+export async function textedNumbers(ward: WardId) {
   const rows = await db
-    .select({ mobile: textThreads.mobile })
+    .select({
+      mobile: textThreads.mobile,
+      group: textThreads.numberGroup,
+      toldStop: sql<boolean>`bool_or(${saidStop(new Date())})`,
+    })
     .from(textThreads)
     .innerJoin(textMessages, eq(textMessages.threadId, textThreads.id))
-    .where(inWard(textThreads, ward, gotOne, inArray(textMessages.numberGroup, groups)))
-    .groupBy(textThreads.mobile)
-    .having(sql`count(DISTINCT ${textMessages.numberGroup}) = ${groups.length}::int`)
-  return new Set(rows.map((r) => r.mobile))
+    .where(inWard(textThreads, ward, gotOne))
+    .groupBy(textThreads.mobile, textThreads.numberGroup)
+  const found = new Map<string, { texted: NumberGroup[]; toldStop: NumberGroup[] }>()
+  for (const { mobile, group, toldStop } of rows) {
+    const one = found.get(mobile) ?? { texted: [], toldStop: [] }
+    one.texted.push(group)
+    if (toldStop) one.toldStop.push(group)
+    found.set(mobile, one)
+  }
+  return found
 }
 
 /**
- * Adds who it's from, and how to stop if it's the first text they'd get from this number. In a back-and-forth,
- * only the first of a leader's answers that day says who it's from.
+ * Adds who it's from, and how to save the number and stop when it's time to. In a back-and-forth, a leader's words
+ * go alone, unless the person is in more than one ward. `at` is when it will go.
  */
-async function withIntro(ward: WardId, threadId: number, body: string, group: NumberGroup, talking = false) {
-  const fromHere = inWard(textMessages, ward, eq(textMessages.threadId, threadId), gotOne)
-  const [[before], [recent], [site]] = await Promise.all([
-    db.select({ id: textMessages.id }).from(textMessages).where(fromHere).limit(1),
+async function wholeFor(
+  ward: Ward,
+  { threadId, mobile, body, group, author = null, talking = false, at = new Date() }: {
+    threadId: number
+    mobile: string
+    body: string
+    group: NumberGroup
+    author?: string | null
+    talking?: boolean
+    at?: Date
+  },
+) {
+  const [[past], theirs] = await Promise.all([
     db
-      .select({ id: textMessages.id })
+      .select({
+        texted: sql<boolean>`COALESCE(bool_or(${gotOne}), false)`,
+        toldStop: sql<boolean>`COALESCE(bool_or(${gotOne} AND ${saidStop(at)}), false)`,
+        active: sql<boolean>`COALESCE(bool_or((${gotOne} OR ${textMessages.direction} = 'in') AND ${wentAt} BETWEEN now() - interval '1 day' AND now()), false)`,
+      })
       .from(textMessages)
-      .where(and(fromHere, sql`${wentAt} BETWEEN now() - interval '1 day' AND now()`))
-      .limit(1),
-    db.select({ wardName: settings.wardName }).from(settings).where(eq(settings.id, ward.id)),
+      .where(inWard(textMessages, ward, eq(textMessages.threadId, threadId))),
+    talking ? wardsOf(mobile) : [],
   ])
-  if (recent && talking) return body
-  return before ? signedText(group, body) : firstText(site?.wardName ?? 'your ward', group, body)
+  return wholeText(body, {
+    ...{ smsName: smsNameOf(ward), group, author },
+    first: !past.texted,
+    toldStop: past.toldStop,
+    talking: talking && past.active,
+    severalWards: theirs.length > 1,
+  })
+}
+
+/** The name a leader's own words are signed with. Not for someone who has been released. */
+export async function authorName(ward: WardId, id: number | null | undefined) {
+  if (!id) return null
+  const [user] = await db
+    .select({ name: portalUsers.name })
+    .from(portalUsers)
+    .where(inWard(portalUsers, ward, eq(portalUsers.id, id), isNull(portalUsers.releasedAt)))
+  return user?.name ?? null
 }
 
 /** Why a text can't go to someone right now, whoever is asking, or null if it can. */
@@ -261,7 +305,7 @@ export async function whyNotNow(ward: Ward, mobile: string, group: NumberGroup, 
 
 /**
  * Sends one text now. Returns null if it can't: they haven't signed up, turned these off or replied STOP, the ward
- * can't text, or this person's text for a list was already saved.
+ * can't text, leaders can't write their own words right now, or this person's text for a list was already saved.
  */
 export async function sendText({
   ward,
@@ -283,16 +327,18 @@ export async function sendText({
   group?: NumberGroup
 } & Pick<
   typeof textMessages.$inferInsert,
-  'kind' | 'authorId' | 'appointmentId' | 'recipientId'
+  'kind' | 'authorId' | 'appointmentId' | 'recipientId' | 'template' | 'templateVersion' | 'edited'
 > & {
   organization: Organization | null
   /** What it's about. Null goes to everyone who signed up, like an answer to someone who texted us. */
   category: TextCategory | null
 }) {
   const from = group ?? numberFor(about.organization)
-  if (await whyNotNow(ward, mobile, from, about.category)) return null
+  if (!mayGo(about) || (await whyNotNow(ward, mobile, from, about.category))) return null
   const threadId = await openThread(ward, mobile, from)
-  const text = asWritten ? body : await withIntro(ward, threadId, body, from, talking)
+  // Only a leader's own words are signed.
+  const author = about.kind === 'automatic' || about.edited === false ? null : await authorName(ward, about.authorId)
+  const text = asWritten ? body : await wholeFor(ward, { threadId, mobile, body, group: from, author, talking })
   // Saved first, so a text that goes out always shows in the conversation.
   const [row] = await db
     .insert(textMessages)
@@ -345,7 +391,7 @@ async function sendClaimed(id: number) {
   const group = text.numberGroup ?? numberFor(text.organization)
   const late = sendAt !== null && Date.now() - sendAt.getTime() > LATEST[reminder ?? 'other']
   const pointless = reminder !== null && (!appointment?.startsAt || appointment.status !== 'booked' || !appointment.textsOk || appointment.startsAt <= new Date())
-  const why = await whyNotNow(ward, mobile, group, text.category)
+  const why = mayGo(text) ? await whyNotNow(ward, mobile, group, text.category) : 'stopped'
   const stop = why === 'opted_out' ? OPTED_OUT : (why ?? (late || pointless ? 'too_late' : null))
   if (stop) {
     // A reminder that never went isn't worth showing. Anything else was meant to be read, so a leader sees that it wasn't.
@@ -375,11 +421,11 @@ export async function sendDueTexts(stopAt: number) {
 }
 
 const withLeader = ({ leaderName }: Appointment) => (leaderName ? ` with ${leaderName}` : '')
-const changeLink = (ward: Ward, { manageToken }: Appointment) =>
-  manageToken ? wardUrl(ward, `/appt/change#${manageToken}`) : null
-
-const wardAddress = async (ward: WardId) =>
-  (await db.select({ address: settings.address }).from(settings).where(eq(settings.id, ward.id)))[0]?.address
+/** Where a text about an appointment leads: the private page to see, move or cancel it. */
+const detailsLink = (ward: Ward, { manageToken, startsAt }: Appointment) =>
+  manageToken && startsAt
+    ? shortLink(ward, `/appt/change#${manageToken}`, new Date(startsAt.getTime() + 7 * 24 * 60 * MINUTE))
+    : shortLink(ward, '/appt')
 
 /** Saves an appointment's reminders to send later, leaving out any it already has. Safe to run again. */
 export async function scheduleReminders(id: number) {
@@ -403,23 +449,19 @@ export async function scheduleReminders(id: number) {
     .select()
     .from(textMessages)
     .where(and(eq(textMessages.appointmentId, id), isNotNull(textMessages.reminder)))
-  const address = await wardAddress(ward)
+  const { body: words, used } = reminderText(startsAt, await detailsLink(ward, appointment))
   let scheduled = 0
   for (const { reminder, sendAt } of wanted) {
     // Trying a number that can't get texts would fail the same way every day.
     if (had.some((t) => t.reminder === reminder && t.status === 'failed' && isBadNumber(t.error))) continue
-    const body = await withIntro(
-      ward,
-      threadId,
-      reminderText(reminder, { leaderName: appointment.leaderName, startsAt, address, changeLink: changeLink(ward, appointment) }),
-      group,
-    )
+    const body = await wholeFor(ward, { threadId, mobile, body: words, group, at: sendAt })
     // Only if the appointment is still at this time. Someone may have moved it a moment ago,
     // and the index on reminders stops two of the same.
     const saved = await db.execute(sql`
-      INSERT INTO text_messages (ward_id, thread_id, direction, body, kind, category, reminder, appointment_id, organization, number_group, status, send_at)
+      INSERT INTO text_messages (ward_id, thread_id, direction, body, kind, category, reminder, appointment_id, organization, number_group, status, send_at, template, template_version, edited)
       SELECT ward_id, ${threadId}::int, 'out', ${body}::text, 'automatic', 'appointments', ${reminder}::text, id,
-        (SELECT organization FROM leaders WHERE leaders.id = leader_id), ${group}::text, 'waiting', ${sendAt.toISOString()}::timestamptz
+        (SELECT organization FROM leaders WHERE leaders.id = leader_id), ${group}::text, 'waiting', ${sendAt.toISOString()}::timestamptz,
+        ${used.template}::text, ${used.templateVersion}::int, false
       FROM appointments
       WHERE id = ${id} AND status = 'booked' AND texts_ok AND starts_at = ${startsAt.toISOString()}::timestamptz
         AND leader_id IS NOT DISTINCT FROM ${appointment.leaderId}::int
@@ -465,25 +507,16 @@ async function underLimit(mobile: string) {
 
 type Change = 'booked' | 'moved' | 'cancelled'
 
-function wording(ward: Ward, change: Change, appointment: Appointment, startsAt: Date, address?: string) {
+/** The line a leader sees in the conversation. */
+function lineFor(change: Change, appointment: Appointment, startsAt: Date) {
   const when = sayWhen(startsAt)
-  const about = { leaderName: appointment.leaderName, startsAt, address, changeLink: changeLink(ward, appointment) }
-  if (change === 'booked') {
-    return {
-      event: `Booked${withLeader(appointment)}, ${when}`,
-      text: bookedText(about),
-    }
-  }
-  if (change === 'moved') {
-    return {
-      event: `Moved to ${when}${withLeader(appointment)}`,
-      text: movedText(about),
-    }
-  }
-  return {
-    event: `Cancelled: ${when}${withLeader(appointment)}`,
-    text: cancelledText(startsAt, wardUrl(ward, '/appt')),
-  }
+  if (change === 'booked') return `Booked${withLeader(appointment)}, ${when}`
+  return change === 'moved' ? `Moved to ${when}${withLeader(appointment)}` : `Cancelled: ${when}${withLeader(appointment)}`
+}
+
+async function wordsFor(ward: Ward, change: Change, appointment: Appointment, startsAt: Date) {
+  if (change === 'cancelled') return cancelledText(startsAt, await shortLink(ward, '/appt'))
+  return (change === 'booked' ? bookedText : movedText)(startsAt, await detailsLink(ward, appointment))
 }
 
 /**
@@ -511,7 +544,7 @@ export async function appointmentChanged(
     const mobile = toMobile(appointment.phone)
     if (!mobile) return false
 
-    const { event, text } = wording(ward, change, appointment, appointment.startsAt, await wardAddress(ward))
+    const event = lineFor(change, appointment, appointment.startsAt)
     const group = numberFor(organization)
     const mayText = appointment.textsOk && !(await whyNotNow(ward, mobile, group, 'appointments'))
     if (mayText) await openThread(ward, mobile, group)
@@ -528,7 +561,11 @@ export async function appointmentChanged(
       await db.update(appointments).set({ textsOk: false }).where(eq(appointments.id, id))
       return false
     }
-    const status = notify && allowed ? await sendText({ ward, mobile, body: text, kind: 'automatic', category: 'appointments', appointmentId: id, organization }) : null
+    let status: TextStatus | null = null
+    if (notify && allowed) {
+      const { body, used } = await wordsFor(ward, change, appointment, appointment.startsAt)
+      status = await sendText({ ward, mobile, body, ...used, kind: 'automatic', category: 'appointments', appointmentId: id, organization })
+    }
     if (change !== 'cancelled') await scheduleReminders(id)
     return status !== null && status !== 'failed' && status !== 'unknown'
   } catch (err) {

@@ -4,12 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../server/app.ts'
 import { db } from '../server/db.ts'
 import { appointments, appointmentTypeLeaders, appointmentTypes, heGroupMembers, heGroups, leaderHours, leaders, members, outreach, outreachRecipients, textMessages, textStops, textThreads, textSignups } from '../server/schema.ts'
-import { canSendList, fillIn, firstName, hasBookingLink, measure, plainPunctuation, templateFor, unknownBlanks } from '../shared/outreach.ts'
+import { canSendList, fillIn, firstName, hasLink, measure, unknownBlanks } from '../shared/outreach.ts'
+import { plainPunctuation } from '../shared/texting.ts'
 import { addDays, wardInstant, wardToday, weekday } from '../shared/time.ts'
 import { FIRST_WARD } from '../shared/wards.ts'
 import { sendWaiting } from '../server/queue.ts'
 import { bird, NUMBERS, offline, refuse, SITE, startBird } from './bird.ts'
-import { call, json, leader, resetDatabase, signUpPhones } from './helpers.ts'
+import { call, json, leader, linkIn, resetDatabase, signUpPhones } from './helpers.ts'
 
 const DAY = addDays(wardToday(), 7)
 const at = (clock: string) => wardInstant(DAY, clock)
@@ -76,7 +77,7 @@ async function setUp() {
   return { cookie, bishop, type, save, saved, batch, results }
 }
 const recipients = () => db.select().from(outreachRecipients).orderBy(asc(outreachRecipients.id))
-const tokenIn = (body: string) => /\/b\/(\w+)/.exec(body)![1]
+const tokenIn = async (body: string) => /\/b\/(\w+)$/.exec(await linkIn(body))![1]
 
 describe('sending a list', () => {
   it('texts each person once, with their own name and link', async () => {
@@ -88,15 +89,15 @@ describe('sending a list', () => {
     expect(bird.sent.map((s) => s.to).sort()).toEqual(people.map((p) => p.mobile))
     const tokens = (await recipients()).map((r) => r.token)
     expect(new Set(tokens).size).toBe(3)
-    expect(bird.sent.find((s) => s.to === people[0].mobile)!.text).toBe(
-      `Executive Secretary: Hi Person1, book here: ${SITE}/${FIRST_WARD}/b/${tokens[0]}\n\nPlease save this number as Test Ward Executive Secretary, and don't text private details. Reply STOP to opt out.`,
-    )
+    const { text } = bird.sent.find((s) => s.to === people[0].mobile)!
+    expect(text).toMatch(/^Test Exec Sec: Hi Person1, book here: \S+ - secretary Save this number as Test Executive Secretary\. Reply STOP to opt out\.$/)
+    expect(await linkIn(text)).toBe(`${SITE}/${FIRST_WARD}/b/${tokens[0]}`)
     // Their second text from a number says who it's from, and doesn't need the rest of the introduction.
     await batch(await saved([people[0].id], { body: 'Again: {booking link}' }))
-    expect(bird.sent.at(-1)!.text).toMatch(/^Executive Secretary: Again: \S+$/)
+    expect(bird.sent.at(-1)!.text).toMatch(/^Test Exec Sec: Again: \S+ - secretary$/)
     // News for the ward goes from the Ward number, which is new to them.
     await batch(await saved([people[0].id], { body: 'Hello', typeId: null }))
-    expect(bird.sent.at(-1)).toMatchObject({ from: NUMBERS.ward, text: expect.stringMatching(/^Ward: Hello\n\nPlease save this number as Test Ward, /) })
+    expect(bird.sent.at(-1)).toMatchObject({ from: NUMBERS.ward, text: expect.stringMatching(/^Test Ward: Hello - secretary Save this number as Test Ward\. /) })
   })
 
   it('goes out 20 at a time, and two open tabs text nobody twice', async () => {
@@ -321,7 +322,8 @@ describe('choosing people', () => {
     const found = await json('GET /api/portal/outreach/people', { cookie })
     expect(found.groups).toEqual([{ id: group.id, name: 'Group 1, Winter 2027', memberIds: [ann.id], unmatched: ['Nobody Known', 'Same Name'] }])
     const by = (name: string) => found.people.find((p) => p.name === name)!
-    expect(by(ann.name)).toMatchObject({ blocked: null, booked: [], textedBefore: false })
+    expect(by(ann.name)).toMatchObject({ blocked: null, booked: [], texted: [], toldStop: [] })
+    expect(by(ben.name)).toMatchObject({ texted: ['executive_secretary'], toldStop: ['executive_secretary'] })
     expect(by(ben.name).booked).toEqual([{ typeId: type.id, at: at('13:00').toISOString() }])
     expect(by('No Number').blocked).toBe('no_number')
     expect(by('Same Name').blocked).toBe('no_consent')
@@ -336,7 +338,7 @@ describe('booking from the link', () => {
     const tools = await setUp()
     const id = await tools.saved([person.id])
     await tools.batch(id)
-    return { ...tools, person, id, token: tokenIn(bird.sent[0].text) }
+    return { ...tools, person, id, token: await tokenIn(bird.sent[0].text) }
   }
 
   it('shows a first name and nothing else about them', async () => {
@@ -371,6 +373,14 @@ describe('booking from the link', () => {
     expect(bird.sent).toHaveLength(1)
   })
 
+  it('stops working when a leader turns the list’s links off', async () => {
+    const { token, id, cookie } = await invite()
+    expect((await call('DELETE', `/api/portal/outreach/${id}/links`, { cookie })).status).toBe(200)
+    expect((await call('GET', `/api/invite/${token}`)).status).toBe(404)
+    expect((await call('POST', `/api/invite/${token}`, { body: { startsAt: at('13:00') } })).status).toBe(404)
+    expect(await db.select().from(appointments)).toEqual([])
+  })
+
   it('stops working after 60 days, and when the member is deleted', async () => {
     const { token, person } = await invite()
     const works = async () => (await call('GET', `/api/invite/${token}`)).status
@@ -391,22 +401,9 @@ describe('messages', () => {
     expect(firstName('Sam Lee')).toBe('Sam')
     expect(firstName('Lee, Sam Q')).toBe('Sam')
     expect(fillIn('Hi { First  Name }: {booking link} $& {x}', { name: 'Sam Lee', link: 'L$1' })).toBe('Hi Sam: L$1 $& {x}')
-    expect(hasBookingLink('{Booking Link}')).toBe(true)
-    expect(unknownBlanks('{first name} {name} {link}')).toEqual(['{name}', '{link}'])
-  })
-
-  it('has a template for every type that never says what it is for', () => {
-    const slugs = ['bishop', 'tr_renewal', 'living_ordinance', 'endorsement', 'tithing', 'other_leader', 'ministering', 'made_up']
-    for (const slug of slugs) {
-      for (const presidency of [null, 'elders_quorum', 'relief_society'] as const) {
-        const body = templateFor(slug, presidency)
-        expect(hasBookingLink(body)).toBe(true)
-        expect(unknownBlanks(body)).toEqual([])
-        expect(measure(body).unusual).toEqual([])
-        expect(body).not.toMatch(/tithing|recommend|temple|endorsement|ordinance|ministering|interview/i)
-        if (presidency) expect(body).not.toMatch(/bishop/i)
-      }
-    }
+    // What messages saved before there were templates call it.
+    expect([hasLink('{Booking Link}'), hasLink('{link}')]).toEqual([true, true])
+    expect(unknownBlanks('{first name} {name} {link}')).toEqual(['{name}'])
   })
 
   it('counts what a text costs', () => {

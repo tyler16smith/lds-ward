@@ -20,6 +20,7 @@ import type { Role } from '../shared/permissions.ts'
 import { VACANT, type Area } from '../shared/callings.ts'
 import type { SurveyPayload } from '../shared/inputs.ts'
 import type { RepeatRule, SkipReason } from '../shared/outreach.ts'
+import type { TemplateKey } from '../shared/templates.ts'
 import type { Gender, NumberGroup, Organization, TextCategory, TextStatus } from '../shared/texting.ts'
 
 // Change a table here, then run `npm run db:generate` and commit the migration.
@@ -644,6 +645,13 @@ export const textThreads = pgTable(
     index('text_threads_member_id_idx').on(table.memberId)],
 )
 
+/** The template a message started from, and whether a leader changed it. Empty for one written from scratch. */
+const startedFrom = {
+  template: text('template').$type<TemplateKey>(),
+  templateVersion: integer('template_version'),
+  edited: boolean('edited'),
+}
+
 export const textMessages = pgTable(
   'text_messages',
   {
@@ -662,6 +670,7 @@ export const textMessages = pgTable(
     kind: text('kind').$type<'person' | 'list' | 'automatic'>().notNull(),
     // What it's about, which people can turn off. Empty for one everyone gets, like the text after they sign up.
     category: text('category').$type<TextCategory>(),
+    ...startedFrom,
     // Which reminder this is.
     reminder: text('reminder').$type<'day' | 'hour'>(),
     authorId: integer('author_id').references(() => portalUsers.id, { onDelete: 'set null' }),
@@ -708,6 +717,10 @@ export const outreachRepeats = pgTable('outreach_repeats', {
   wardId: wardId(),
   body: text('body').notNull(),
   typeId: integer('type_id').references(() => appointmentTypes.id),
+  // As on the list itself.
+  page: text('page'),
+  category: text('category').$type<TextCategory>(),
+  ...startedFrom,
   audience: text('audience').notNull(),
   // Who gets it is worked out each time, so new members are included.
   rule: jsonb('rule').$type<RepeatRule>().notNull(),
@@ -732,6 +745,13 @@ export const outreach = pgTable('outreach', {
   body: text('body').notNull(),
   // What the booking link is for. Empty for a message without one.
   typeId: integer('type_id').references(() => appointmentTypes.id),
+  // The ward page its link opens, like "/calendar?event=3", if it isn't a booking link.
+  page: text('page'),
+  // Empty for lists from before leaders chose one. See senderOf().
+  category: text('category').$type<TextCategory>(),
+  ...startedFrom,
+  // A leader turned its booking links off.
+  linksOff: boolean('links_off').notNull().default(false),
   // Who it was for, in words, like "Elders Quorum".
   audience: text('audience').notNull(),
   createdBy: integer('created_by').references(() => portalUsers.id, { onDelete: 'set null' }),
@@ -767,6 +787,19 @@ export const outreachRecipients = pgTable(
     uniqueIndex('outreach_recipients_once').on(table.outreachId, table.memberId),
     index('outreach_recipients_member_id_idx').on(table.memberId),
   ],
+)
+
+/** Short addresses for texts, like /s/3fK9xQ2mLp7. Each opens one ward page until it expires. Deleting one turns it off. */
+export const shortLinks = pgTable(
+  'short_links',
+  {
+    token: text('token').primaryKey(),
+    wardId: wardId(),
+    // Inside the ward, like "/calendar?event=3". It can hold a private link's secret, so never log it.
+    path: text('path').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [uniqueIndex('short_links_ward_path').on(table.wardId, table.path), index('short_links_expires_at_idx').on(table.expiresAt)],
 )
 
 /** How far each leader has read. Everyone has their own, so one secretary reading a text doesn't hide it from another. */
