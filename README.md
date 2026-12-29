@@ -90,7 +90,7 @@ DATABASE_URL='postgresql://...' npm run db:migrate -- --hosted
 DATABASE_URL='postgresql://...' PORTAL_ADMIN_EMAIL='...' PORTAL_ADMIN_EMAIL_2='...' PORTAL_ADMIN_PASSWORD='...' npm run db:seed
 ```
 
-3. In Cloudflare, add the domain and turn on the Workers Paid plan, because checking a password takes more time than the free plan allows. Create a private R2 bucket for photos. Put your account, domain and bucket in `wrangler.jsonc`.
+3. In Cloudflare, add the domain, give it and `www` a DNS record with the proxy on, and turn on the Workers Paid plan, because checking a password takes more time than the free plan allows. Create a private R2 bucket for photos. Put your account, domain and bucket in `wrangler.jsonc`.
 4. Enter each secret listed under `production` in `wrangler.jsonc` with `npx wrangler secret put <name> --env production`. A deploy stops if one is missing. Changing `CONNECTION_ENCRYPTION_KEY` later makes leaders connect their calendars again.
 5. On GitHub, create an environment named `production` that only `main` can use. Add the secrets `DATABASE_URL` and `CLOUDFLARE_API_TOKEN` to it, and set the repository variable `CLOUDFLARE_DEPLOYS` to `on`. From then on, each push to `main` is checked, migrates the database and goes live.
 

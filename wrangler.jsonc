@@ -31,9 +31,11 @@
     // The real site. GitHub deploys it after each push to main. The Worker sends www to the main address.
     "production": {
       "name": "lds-ward",
+      // Both names also need a DNS record in Cloudflare with the proxy (orange cloud) on. Turning the proxy off sends
+      // visitors to wherever the record points, which is Vercel until its old copy is removed.
       "routes": [
-        { "pattern": "ldsward.app", "custom_domain": true },
-        { "pattern": "www.ldsward.app", "custom_domain": true }
+        { "pattern": "ldsward.app/*", "zone_name": "ldsward.app" },
+        { "pattern": "www.ldsward.app/*", "zone_name": "ldsward.app" }
       ],
       "vars": { "SITE_STAGE": "production", "APP_URL": "https://ldsward.app", "LIVE_SMS_ENABLED": "off" },
       "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "lds-ward-photos" }],
