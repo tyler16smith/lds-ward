@@ -2,7 +2,7 @@ import { asc, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../server/app.ts'
 import { db } from '../server/db.ts'
-import { appointments, appointmentTypeLeaders, appointmentTypes, heGroupMembers, heGroups, leaderHours, leaders, members, textMessages, textNumbers, textSignups, textStops, textThreads } from '../server/schema.ts'
+import { appointments, appointmentTypeLeaders, appointmentTypes, heGroupMembers, heGroups, leaderHours, leaders, members, portalUsers, textLog, textMessages, textNumbers, textSignups, textStops, textThreads } from '../server/schema.ts'
 import { keywordIn, remindersFor, whyNotSent } from '../shared/texting.ts'
 import { addDays, sayWhen, wardInstant, wardToday, weekday } from '../shared/time.ts'
 import { FIRST_WARD } from '../shared/wards.ts'
@@ -486,7 +486,7 @@ describe('the inbox', () => {
     await textIn('Three')
     expect(await unread(cookie)).toEqual(['Three', 'Two'])
     // A slow request about an older text doesn't bring the dot back.
-    await json('POST /api/portal/messages/read', { cookie })
+    await json('POST /api/portal/messages/read', { cookie, body: {} })
     await call('POST', '/api/portal/messages/1/read', { cookie, body: { lastMessageId: 1 } })
     expect(await unread(cookie)).toEqual([])
     expect(await unread(other)).toHaveLength(2)
@@ -562,11 +562,67 @@ describe('the inbox', () => {
     await add('Sam', '801-555-0100')
     expect((await thread()).name).toBe('Sam')
 
-    // Two people with one number: we can't tell who is texting.
-    await add('Twin A', '801-555-0122')
-    await add('Twin B', '801-555-0122')
+    // Two people with one number: we can't tell who is texting. It doesn't matter who was added first.
+    await add('Ann Poe', '801-555-0122')
     await textIn('Hello', { from: '+18015550122' })
-    expect((await thread()).name).toBeNull()
+    expect(await thread()).toMatchObject({ name: 'Ann Poe', memberId: expect.any(Number) })
+    await add('Ben Poe', '801-555-0122')
+    expect(await thread()).toMatchObject({ name: 'Ann or Ben', memberId: null })
+    expect(await json('GET /api/portal/messages/2' as 'GET /api/portal/messages/:id', { cookie })).toMatchObject({ name: 'Ann or Ben', member: null })
+    await add('Ann Lee', '801-555-0122')
+    expect((await thread()).name).toBe('Ann Poe or Ben Poe or Ann Lee')
+  })
+
+  it('keeps one conversation for each number, and marks one inbox as read', async () => {
+    const { cookie } = await leader('secretary')
+    await textIn('For the bishop')
+    await textIn('For the ward', { to: 'ward' })
+    const threads = async () => (await json('GET /api/portal/messages', { cookie })).threads.map((t) => [t.group, t.unread])
+    expect(await threads()).toEqual([['ward', true], ['executive_secretary', true]])
+    await json('POST /api/portal/messages/read', { cookie, body: { group: 'ward' } })
+    expect(await threads()).toEqual([['ward', false], ['executive_secretary', true]])
+    await json('POST /api/portal/messages/read', { cookie, body: {} })
+    expect(await threads()).toEqual([['ward', false], ['executive_secretary', false]])
+  })
+
+  it('can be assigned to someone who can open it, and marked done until they text again', async () => {
+    const { cookie, account } = await leader('secretary')
+    const clerk = await addAccount('clerk')
+    const elders = await addAccount('elders_quorum')
+    await textIn('One')
+    const seen = async () => (await json('GET /api/portal/messages', { cookie })).threads[0]
+    const assign = async (userId: number | null) => (await call('PUT', '/api/portal/messages/1/assign', { cookie, body: { userId } })).status
+    for (const other of [clerk, elders]) expect(await assign(other.id)).toBe(404)
+    expect(await assign(account.id)).toBe(200)
+    expect(await seen()).toMatchObject({ assigned: 'secretary', mine: true, done: false })
+
+    const done = (doneTo: number | null) => json('PUT /api/portal/messages/1/done' as 'PUT /api/portal/messages/:id/done', { cookie, body: { doneTo } })
+    await done(1)
+    expect((await seen()).done).toBe(true)
+    await textIn('Two')
+    expect((await seen()).done).toBe(false)
+    // The leader hadn't seen "Two" when they clicked.
+    await done(1)
+    expect((await seen()).done).toBe(false)
+    await done(2)
+    await done(null)
+    expect((await seen()).done).toBe(false)
+    expect(await assign(null)).toBe(200)
+    expect(await seen()).toMatchObject({ assigned: null, mine: false })
+  })
+
+  it('logs who opened a conversation, once an hour, and who wrote in it', async () => {
+    const { cookie, account } = await leader('secretary')
+    await textIn('Hi')
+    const open = () => call('GET', '/api/portal/messages/1', { cookie })
+    await open()
+    await open()
+    await call('POST', '/api/portal/messages/1', { cookie, body: { body: 'Hello' } })
+    const log = async () => (await db.select().from(textLog).orderBy(textLog.id)).map((l) => [l.userName, l.action])
+    expect(await log()).toEqual([['secretary', 'viewed'], ['secretary', 'sent']])
+    // It still says who after their account is gone.
+    await db.delete(portalUsers).where(eq(portalUsers.id, account.id))
+    expect(await log()).toEqual([['secretary', 'viewed'], ['secretary', 'sent']])
   })
 
   it('shows a few details about a linked member, and an apartment only when the name is theirs alone', async () => {

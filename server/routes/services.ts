@@ -67,12 +67,12 @@ function filesIn(media: unknown) {
 async function saveReply(ward: Ward, group: NumberGroup, mobile: string, text: Held) {
   const saved = await db.execute(sql`
     WITH thread AS (
-      INSERT INTO text_threads (ward_id, mobile, member_id) VALUES (${ward.id}, ${mobile}, ${memberWith(ward, mobile)})
-      ON CONFLICT (ward_id, mobile) DO UPDATE SET member_id = COALESCE(text_threads.member_id, excluded.member_id)
-      RETURNING id, ward_id
+      INSERT INTO text_threads (ward_id, number_group, mobile, member_id) VALUES (${ward.id}, ${group}, ${mobile}, ${memberWith(ward, mobile)})
+      ON CONFLICT (ward_id, number_group, mobile) DO UPDATE SET member_id = COALESCE(text_threads.member_id, excluded.member_id)
+      RETURNING id, ward_id, assigned_to
     ), last AS (
       SELECT t.id FROM text_messages t JOIN thread ON t.thread_id = thread.id
-      WHERE t.direction = 'out' AND t.number_group = ${group} AND t.status NOT IN ('failed', 'waiting', 'cancelled')
+      WHERE t.direction = 'out' AND t.status NOT IN ('failed', 'waiting', 'cancelled')
       ORDER BY COALESCE(t.send_at, t.created_at) DESC, t.id DESC LIMIT 1
     )
     INSERT INTO text_messages (ward_id, thread_id, direction, body, pictures, media, kind, provider_id, status, number_group, organization, created_at)
@@ -80,7 +80,7 @@ async function saveReply(ward: Ward, group: NumberGroup, mobile: string, text: H
       ${group}::text, ${readerOf(group)}::text, ${text.at.toISOString()}::timestamptz
     FROM thread
     ON CONFLICT (provider_id) DO NOTHING
-    RETURNING id, thread_id AS "threadId", organization, (SELECT id FROM last) AS answering
+    RETURNING id, thread_id AS "threadId", organization, (SELECT id FROM last) AS answering, (SELECT assigned_to FROM thread) AS "assignedTo"
   `)
   return rowsOf<Reply>(saved)[0] ?? null
 }

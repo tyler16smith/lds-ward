@@ -221,7 +221,7 @@ function CallingItem({ calling, members, role, reload }: { calling: Calling; mem
             title={`Release ${calling.name} as ${calling.calling}?`}
             detail={
               isLeader
-                ? 'The calling stays on the list as vacant. Their hours, bio and contact details here are deleted. If they have a portal account, the bishopric needs to remove it under Portal accounts.'
+                ? 'The calling stays on the list as vacant. Their hours, bio and contact details here are deleted. If their portal account is linked to this calling, they’re signed out and can’t sign in again. If it isn’t, the bishopric needs to remove it under Portal accounts.'
                 : 'The calling stays on the list as vacant.'
             }
             cancelLabel="Cancel"

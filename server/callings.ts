@@ -3,7 +3,7 @@ import type { PgInsertValue } from 'drizzle-orm/pg-core'
 import { guessArea, isVacant, VACANT } from '../shared/callings.ts'
 import { db, rowsOf } from './db.ts'
 import { conflict } from './http.ts'
-import { leaders, members } from './schema.ts'
+import { leaders, members, portalUsers } from './schema.ts'
 import { inWard, type Ward } from './ward.ts'
 
 /** What each member is called to do, by member id. */
@@ -32,13 +32,48 @@ async function mustBeFree(ward: Ward, held: { id: number; name: string }[]) {
   }
 }
 
+/** Refuses to release the last person who can manage accounts, or nobody could let the next one in. */
+async function mustLeaveSomeone(ward: Ward, ids: number[]) {
+  const accounts = await db
+    .select({ leaderId: portalUsers.leaderId })
+    .from(portalUsers)
+    .where(inWard(portalUsers, ward, eq(portalUsers.role, 'bishopric'), isNull(portalUsers.releasedAt)))
+  const ending = accounts.filter((a) => a.leaderId !== null && ids.includes(a.leaderId))
+  if (ending.length > 0 && ending.length === accounts.length) {
+    throw conflict('Theirs is the only account that can manage accounts. Add one for the next member of the bishopric first.')
+  }
+}
+
+/**
+ * Ends the accounts of whoever holds these callings, for the statement that empties them. They're signed out right
+ * away. What they wrote keeps their name.
+ */
+const endAccounts = (ward: Ward, id: number) => sql`ended AS (
+    UPDATE portal_users SET released_at = now(), alert_mobile = NULL, alerts_ok_at = NULL, alert_backup = false, alerted_at = NULL, alert_waiting = false
+    WHERE ward_id = ${ward.id} AND leader_id = ${id} AND role <> 'site_owner' AND released_at IS NULL AND EXISTS (SELECT 1 FROM old)
+    RETURNING id
+  ), signed_out AS (DELETE FROM sessions WHERE user_id IN (SELECT id FROM ended)), unassigned AS (
+    UPDATE text_threads SET assigned_to = NULL WHERE ward_id = ${ward.id} AND assigned_to IN (SELECT id FROM ended)
+  )`
+
+/** Deletes a calling, and ends the account of whoever holds it. */
+export async function removeCalling(ward: Ward, id: number) {
+  await mustLeaveSomeone(ward, [id])
+  const result = await db.execute(sql`
+    WITH old AS (DELETE FROM leaders WHERE id = ${id} AND ward_id = ${ward.id} RETURNING id), ${endAccounts(ward, id)}
+    SELECT id FROM old
+  `)
+  return rowsOf<{ id: number }>(result)
+}
+
 /**
  * Leaves these callings vacant. Each gets a new row, and the old one goes, along with its hours, contact details
- * and link to an account. Past appointments stay, with the name of who held them.
+ * and their account's access. Past appointments stay, with the name of who held them.
  */
 export async function release(ward: Ward, held: { id: number; name: string }[]) {
   const people = held.filter((row) => !isVacant(row))
   await mustBeFree(ward, people)
+  await mustLeaveSomeone(ward, people.map(({ id }) => id))
   const now = new Date().toISOString()
   let released = 0
   for (const { id, name } of people) {
@@ -47,7 +82,7 @@ export async function release(ward: Ward, held: { id: number; name: string }[]) 
       WITH old AS (
         DELETE FROM leaders WHERE id = ${id} AND ward_id = ${ward.id} AND name = ${name} AND NOT ${upcoming(now)}
         RETURNING ward_id, calling, area, listed, featured, organization, sort_order
-      )
+      ), ${endAccounts(ward, id)}
       INSERT INTO leaders (ward_id, name, calling, area, listed, featured, organization, sort_order)
       SELECT ward_id, ${VACANT}, calling, area, listed, featured, organization, sort_order FROM old
       RETURNING id

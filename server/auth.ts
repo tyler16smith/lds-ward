@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs'
-import { and, eq, gt, lt, ne } from 'drizzle-orm'
+import { and, eq, gt, isNull, lt, ne } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { nanoid } from 'nanoid'
@@ -29,6 +29,7 @@ export const accountColumns = {
   role: portalUsers.role,
   mustChangePassword: portalUsers.mustChangePassword,
   leaderId: portalUsers.leaderId,
+  releasedAt: portalUsers.releasedAt,
 }
 
 const userColumns = { ...accountColumns, wardId: portalUsers.wardId, ward: wards.slug, texting: wards.texting }
@@ -40,7 +41,7 @@ export async function login(c: Context, email: string, password: string): Promis
     .select({ ...userColumns, passwordHash: portalUsers.passwordHash })
     .from(portalUsers)
     .innerJoin(wards, eq(wards.id, portalUsers.wardId))
-    .where(eq(portalUsers.email, email.toLowerCase()))
+    .where(and(eq(portalUsers.email, email.toLowerCase()), isNull(portalUsers.releasedAt)))
     .limit(1)
   const matches = await bcrypt.compare(password, found?.passwordHash ?? NO_USER_HASH)
   if (!found || !matches) return null
@@ -88,7 +89,7 @@ async function ownerAccount(email: string, ward: Pick<Ward, 'id'>) {
   const [own] = await db
     .select({ id: portalUsers.id })
     .from(portalUsers)
-    .where(inWard(portalUsers, ward, eq(portalUsers.email, email), eq(portalUsers.role, 'bishopric')))
+    .where(inWard(portalUsers, ward, eq(portalUsers.email, email), eq(portalUsers.role, 'bishopric'), isNull(portalUsers.releasedAt)))
   if (own) return own.id
   const made = { name: 'Site owner', role: 'site_owner' as const, passwordHash: NO_PASSWORD }
   const rows = await db
@@ -110,7 +111,7 @@ export async function loginWithGoogle(c: Context, email: string, ward: Ward): Pr
     .select(userColumns)
     .from(portalUsers)
     .innerJoin(wards, eq(wards.id, portalUsers.wardId))
-    .where(eq(portalUsers.email, email))
+    .where(and(eq(portalUsers.email, email), isNull(portalUsers.releasedAt)))
   if (!user) return null
   if (user.mustChangePassword) {
     // Whoever made the account knows its temporary password. Google has shown whose it is, so end that password.
@@ -135,7 +136,7 @@ export async function currentUser(c: Context, ward?: Pick<Ward, 'id'>): Promise<
     .from(sessions)
     .innerJoin(portalUsers, eq(portalUsers.id, sessions.userId))
     .innerJoin(wards, eq(wards.id, portalUsers.wardId))
-    .where(and(eq(sessions.id, id), gt(sessions.expiresAt, new Date())))
+    .where(and(eq(sessions.id, id), gt(sessions.expiresAt, new Date()), isNull(portalUsers.releasedAt)))
     .limit(1)
   if (!found) return null
   const { ownerEmail, ...user } = found

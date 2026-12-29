@@ -433,6 +433,8 @@ export const portalUsers = pgTable('portal_users', {
   alertedAt: timestamp('alerted_at', { withTimezone: true }),
   /** Whether an alert is still to come, at `alertedAt`. */
   alertWaiting: boolean('alert_waiting').notNull().default(false),
+  // When their calling ended. They can't sign in after that, unless the bishopric lets them back in.
+  releasedAt: timestamp('released_at', { withTimezone: true }),
   // From Twilio. Not used. Drop it in a later deploy.
   alertSid: text('alert_sid'),
 }, (table) => [uniqueIndex('portal_users_ward').on(table.wardId, table.id)])
@@ -627,12 +629,18 @@ export const textThreads = pgTable(
     id: serial('id').primaryKey(),
     wardId: wardId(),
     mobile: text('mobile').notNull(),
-    // Empty for a number we don't know. Deleting the member deletes their texts.
+    // Which of our numbers they text here, which also says who can read it.
+    numberGroup: text('number_group').$type<NumberGroup>().notNull().default('executive_secretary'),
+    // Empty for a number we don't know, or one that several members share. Deleting the member deletes their texts.
     memberId: integer('member_id').references(() => members.id, { onDelete: 'cascade' }),
+    // Which leader is looking after it.
+    assignedTo: integer('assigned_to').references(() => portalUsers.id, { onDelete: 'set null' }),
+    // The newest text when a leader marked it done. A later one from them opens it again.
+    doneMessageId: integer('done_message_id'),
   },
   (table) => [
     uniqueIndex('text_threads_ward').on(table.wardId, table.id),
-    uniqueIndex('text_threads_ward_mobile').on(table.wardId, table.mobile),
+    uniqueIndex('text_threads_ward_group_mobile').on(table.wardId, table.numberGroup, table.mobile),
     index('text_threads_member_id_idx').on(table.memberId)],
 )
 
@@ -777,4 +785,22 @@ export const textReads = pgTable(
     alertedMessageId: integer('alerted_message_id'),
   },
   (table) => [primaryKey({ columns: [table.userId, table.threadId] })],
+)
+
+/** Which leader opened or wrote in a conversation, and when. Goes with the conversation. */
+export const textLog = pgTable(
+  'text_log',
+  {
+    id: serial('id').primaryKey(),
+    wardId: wardId(),
+    threadId: integer('thread_id')
+      .notNull()
+      .references(() => textThreads.id, { onDelete: 'cascade' }),
+    userId: integer('user_id').references(() => portalUsers.id, { onDelete: 'set null' }),
+    // Their name then, for after their account is removed.
+    userName: text('user_name').notNull(),
+    action: text('action').$type<'viewed' | 'sent'>().notNull(),
+    at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('text_log_thread_id_idx').on(table.threadId, table.at)],
 )

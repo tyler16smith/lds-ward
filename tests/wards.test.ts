@@ -79,12 +79,15 @@ async function setUp() {
     })
     await db.insert(t.outreach).values({ wardId, requestKey: name, body: name, typeId: id, audience: name, repeatId: id })
     await db.insert(t.outreachRecipients).values({ wardId, outreachId: id, memberId: id, token: token(wardId), status: 'done' })
+    await db.insert(t.textLog).values({ wardId, threadId: id, userName: name, action: 'viewed' })
     await db.insert(t.textMessages).values({ wardId, threadId: id, direction: 'in', body: name, kind: 'person', status: 'received', providerId: `sms_ward${wardId}`, numberGroup: 'ward', pictures: 1, media: [{ id: PICTURE, type: 'image/png' }] })
   }
   // A member's calling in each ward. These come last, so the ids above stay the same.
   for (const wardId of [1, 2]) await db.insert(t.leaders).values({ wardId, name: `Ward${wardId}`, memberId: wardId, calling: `Ward${wardId} Teacher` })
   await addAccount('bishopric', { wardId: 1, email: 'bishop1@example.com', leaderId: 1 })
   await addAccount('bishopric', { wardId: 2, email: 'bishop2@example.com', leaderId: 2 })
+  // Someone who can still manage accounts after the bishop is released.
+  for (const wardId of [1, 2]) await addAccount('bishopric', { wardId, email: `counselor${wardId}@example.com` })
   return { cookies: [await signIn('bishop1@example.com'), await signIn('bishop2@example.com')], urls }
 }
 
@@ -165,6 +168,7 @@ const withIds: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'DELETE /api/rides/:id': () => undefined,
   'PUT /api/portal/accounts/:id': () => ({ name: 'New' }),
   'DELETE /api/portal/accounts/:id': () => undefined,
+  'POST /api/portal/accounts/:id/restore': () => undefined,
   'PUT /api/portal/announcements/:id': () => ({ body: 'New' }),
   'DELETE /api/portal/announcements/:id': () => undefined,
   'PUT /api/portal/appointments/:id': (id) => ({ ...move, leaderId: id }),
@@ -172,6 +176,8 @@ const withIds: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'GET /api/portal/messages/:id': () => undefined,
   'POST /api/portal/messages/:id': () => ({ body: 'Hi' }),
   'POST /api/portal/messages/:id/read': () => ({ lastMessageId: 1 }),
+  'PUT /api/portal/messages/:id/assign': (id) => ({ userId: id + 2 }),
+  'PUT /api/portal/messages/:id/done': () => ({ doneTo: 1 }),
   'PUT /api/portal/messages/:id/member': () => ({ memberId: null }),
   'GET /api/portal/texts/:id/media': () => undefined,
   'GET /api/portal/texts/:id/media/file': () => undefined,
@@ -238,7 +244,7 @@ const others: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'POST /api/portal/my-calendar/sync': () => undefined,
   'POST /api/portal/my-calendar/feed': () => undefined,
   'DELETE /api/portal/my-calendar/feed': () => undefined,
-  'POST /api/portal/messages/read': () => undefined,
+  'POST /api/portal/messages/read': () => ({}),
   'PUT /api/portal/my-alerts': () => ({ phone: '801-555-0177', agreed: true, backup: true }),
   'DELETE /api/portal/my-alerts': () => undefined,
   'POST /api/portal/outreach': (id) => ({ requestKey: '7d1c2f0e-3b8a-4c55-9a51-2f4f1f0f7a11', audience: 'All', body: 'Hi', typeId: id, memberIds: [id] }),
@@ -401,6 +407,7 @@ describe('ids sent from the browser', () => {
       ['POST', '/api/portal/appointments', { ...booking, typeId: 2, leaderId: 1 }, 404],
       ['PUT', '/api/portal/appointments/1', { ...move, leaderId: 2 }, 404],
       ['PUT', '/api/portal/messages/1/member', { memberId: 2 }, 404],
+      ['PUT', '/api/portal/messages/1/assign', { userId: 4 }, 404],
       ['POST', '/api/portal/outreach/test', { body: 'Hi', typeId: null, memberId: 2 }, 404],
       ['POST', '/api/portal/outreach', { requestKey: '7d1c2f0e-3b8a-4c55-9a51-2f4f1f0f7a11', audience: 'x', body: 'Hi', typeId: null, memberIds: [2] }, 400],
       ['POST', '/api/portal/outreach', { requestKey: '7d1c2f0e-3b8a-4c55-9a51-2f4f1f0f7a12', audience: 'x', body: '{booking link}', typeId: 2, memberIds: [1] }, 404],

@@ -106,7 +106,7 @@ describe('an alert', () => {
     expect(alertsTo(EQ_PHONE)).toHaveLength(1)
 
     await later(60)
-    await call('POST', '/api/portal/messages/read', { cookie: elders })
+    await call('POST', '/api/portal/messages/read', { cookie: elders, body: {} })
     await db.update(portalUsers).set({ role: 'relief_society' }).where(eq(portalUsers.role, 'elders_quorum'))
     await textIn(SAM, 'Almost there', toElders)
     expect(bird.sent).toHaveLength(1)
@@ -120,7 +120,7 @@ describe('an alert', () => {
     await later(60)
     await textIn(SAM, 'With my truck', toElders)
     expect(bird.sent).toHaveLength(1)
-    await json('POST /api/portal/messages/read', { cookie: elders })
+    await json('POST /api/portal/messages/read', { cookie: elders, body: {} })
     await textIn(SAM, 'What time', toElders)
     expect(bird.sent).toHaveLength(2)
   })
@@ -140,17 +140,29 @@ describe('an alert', () => {
     expect(bird.sent).toHaveLength(2)
     expect(bird.sent[1]).toMatchObject({ from: NUMBERS.elders_quorum, to: EQ_PHONE, text: `More people texted back. Read and answer: ${inbox}` })
 
-    await json('POST /api/portal/messages/read', { cookie: elders })
+    await json('POST /api/portal/messages/read', { cookie: elders, body: {} })
     await later(31)
     bird.sent = []
     await everyone()
-    await json('POST /api/portal/messages/read', { cookie: elders })
+    await json('POST /api/portal/messages/read', { cookie: elders, body: {} })
     await later(31)
     await sendWaiting()
     expect(bird.sent).toHaveLength(1)
     // And the next reply is told right away.
     await textIn(SAM, 'What time', toElders)
     expect(bird.sent).toHaveLength(2)
+  })
+
+  it('goes to whoever looks after the conversation, even one of the bishopric for a presidency', async () => {
+    const { bishop, elders } = await setUp()
+    await write(elders, [1])
+    const { leaders } = await json('GET /api/portal/messages/1' as 'GET /api/portal/messages/:id', { cookie: bishop })
+    const { id: userId } = leaders.find((l) => l.name === 'bishopric')!
+    await json('PUT /api/portal/messages/1/assign' as 'PUT /api/portal/messages/:id/assign', { cookie: elders, body: { userId } })
+    bird.sent = []
+    await textIn(SAM, 'I can come', toElders)
+    expect(alertsTo(BISHOP_PHONE)).toHaveLength(1)
+    expect(alertsTo(EQ_PHONE)).toEqual([])
   })
 
   it('isn’t sent for a thanks, unless the leader asked something', async () => {
@@ -200,7 +212,7 @@ describe('a leader who answers the alert itself', () => {
 
     await textIn(EQ_PHONE, 'STOP', toElders)
     expect(await json('GET /api/portal/my-alerts', { cookie: elders })).toMatchObject({ on: true, stopped: true })
-    await json('POST /api/portal/messages/read', { cookie: elders })
+    await json('POST /api/portal/messages/read', { cookie: elders, body: {} })
     bird.sent = []
     await textIn(SAM, 'Hello again', toElders)
     expect(alertsTo(EQ_PHONE)).toEqual([])

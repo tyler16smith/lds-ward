@@ -1,4 +1,4 @@
-import { ConfirmButton, Form, List, ListItem, Load, Skeleton, SkeletonList, TextField } from '../../components/ui'
+import { ActionButton, ConfirmButton, Form, List, ListItem, Load, Skeleton, SkeletonList, TextField } from '../../components/ui'
 import { Select } from '../../components/ui/dropdowns'
 import { api, type Response } from '../../lib/api'
 import { read } from '../../lib/forms'
@@ -114,7 +114,7 @@ export default function Accounts({ userId }: { userId: number }) {
   return (
     <Section
       title="Portal accounts"
-      intro="Give each leader their own account, and remove it when they’re released."
+      intro="Give each leader their own account, and say which leader they are. Their account then ends when they’re released."
       add={{ label: 'Add account', form: <NewAccount onDone={reload} /> }}
     >
       <Load request={request} skeleton={<SkeletonList actions={<Skeleton className="w-24" />} />}>
@@ -127,7 +127,8 @@ export default function Accounts({ userId }: { userId: number }) {
                 detail={[
                   account.role !== 'site_owner' && account.email,
                   ROLE_LABELS[account.role],
-                  account.mustChangePassword && 'Hasn’t chosen a password yet',
+                  account.releasedAt && 'Released, so they can’t sign in',
+                  !account.releasedAt && account.mustChangePassword && 'Hasn’t chosen a password yet',
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -137,8 +138,16 @@ export default function Accounts({ userId }: { userId: number }) {
                 }}
                 actions={
                   account.id !== userId && account.role !== 'site_owner' && (
-                    <ConfirmButton
-                      label="Remove"
+                    <>
+                      {account.releasedAt && (
+                        <ActionButton
+                          onAction={() => api('POST /api/portal/accounts/:id/restore', { id: account.id }).then(reload)}
+                        >
+                          Let back in
+                        </ActionButton>
+                      )}
+                      <ConfirmButton
+                        label="Remove"
                       title={`Remove ${account.name}’s account?`}
                       detail="They’re signed out right away and can’t sign in again."
                       onConfirm={async () => {
@@ -146,6 +155,7 @@ export default function Accounts({ userId }: { userId: number }) {
                         reload()
                       }}
                     />
+                    </>
                   )
                 }
               />

@@ -16,14 +16,14 @@ import {
   type TextStatus,
 } from '../shared/texting.ts'
 import { bookedText, cancelledText, movedText, reminderText } from '../shared/appointmentTexts.ts'
-import { canSendList } from '../shared/outreach.ts'
+import { canSendList, firstName } from '../shared/outreach.ts'
 import { sayWhen } from '../shared/time.ts'
 import { after } from './after.ts'
 import { pushAppointments } from './calendars.ts'
 import { db, rowsOf } from './db.ts'
 import { stage } from './host.ts'
 import { limit, type Limit } from './rate-limit.ts'
-import { appointments, leaders, settings, textMessages, textStops, textThreads, wards } from './schema.ts'
+import { appointments, leaders, members, settings, textMessages, textStops, textThreads, wards } from './schema.ts'
 import { whyNotSignedUp } from './signups.ts'
 import { canText, isReal, sendSms } from './sms.ts'
 import { inWard, wardColumns, wardUrl, type Ward } from './ward.ts'
@@ -35,32 +35,51 @@ type WardId = Pick<Ward, 'id'>
 export const memberWith = (ward: WardId, mobile: string | null) =>
   sql<number | null>`(SELECT min(id) FROM members WHERE ward_id = ${ward.id}::int AND mobile = ${mobile}::text HAVING count(*) = 1)`
 
-/** Ties a conversation with a number we didn't know to the member who now has it. */
-export async function linkThread(ward: WardId, mobile: string | null) {
-  if (!mobile) return
+/**
+ * Ties conversations with numbers we didn't know to the members who now have them. If two members now share one,
+ * it belongs to neither, because we can't tell who is texting.
+ */
+export async function linkThreads(ward: WardId, mobiles: (string | null)[]) {
+  const known = mobiles.filter((mobile) => mobile !== null)
+  if (known.length === 0) return
+  const having = sql`FROM members WHERE members.ward_id = text_threads.ward_id AND members.mobile = text_threads.mobile`
   await db
     .update(textThreads)
-    .set({ memberId: memberWith(ward, mobile) })
-    .where(inWard(textThreads, ward, eq(textThreads.mobile, mobile), isNull(textThreads.memberId)))
+    .set({ memberId: sql`(SELECT min(id) ${having} HAVING count(*) = 1)` })
+    .where(
+      inWard(
+        textThreads,
+        ward,
+        inArray(textThreads.mobile, known),
+        or(isNull(textThreads.memberId), sql`(SELECT count(*) ${having}) > 1`),
+      ),
+    )
 }
 
-/** linkThread() for many numbers at once. */
-export async function linkThreads(ward: WardId, mobiles: string[]) {
-  if (mobiles.length === 0) return
-  await db
-    .update(textThreads)
-    .set({
-      memberId: sql`(SELECT min(id) FROM members WHERE members.ward_id = text_threads.ward_id AND members.mobile = text_threads.mobile HAVING count(*) = 1)`,
-    })
-    .where(inWard(textThreads, ward, inArray(textThreads.mobile, mobiles), isNull(textThreads.memberId)))
+/** What to call each of these numbers when several members share it, like "Sam or Alex". */
+export async function sharedNames(ward: WardId, mobiles: string[]) {
+  const shared = new Map<string, string>()
+  if (mobiles.length === 0) return shared
+  const rows = await db
+    .select({ name: members.name, mobile: members.mobile })
+    .from(members)
+    .where(inWard(members, ward, inArray(members.mobile, mobiles)))
+    .orderBy(asc(members.id))
+  for (const mobile of new Set(mobiles)) {
+    const names = rows.filter((m) => m.mobile === mobile).map((m) => m.name)
+    const firsts = names.map(firstName)
+    if (names.length > 1) shared.set(mobile, (new Set(firsts).size === names.length ? firsts : names).join(' or '))
+  }
+  return shared
 }
 
-async function openThread(ward: WardId, mobile: string) {
+/** One conversation for each of our numbers, so each group sees only its own. */
+async function openThread(ward: WardId, mobile: string, numberGroup: NumberGroup) {
   const [thread] = await db
     .insert(textThreads)
-    .values({ wardId: ward.id, mobile, memberId: memberWith(ward, mobile) })
+    .values({ wardId: ward.id, mobile, numberGroup, memberId: memberWith(ward, mobile) })
     .onConflictDoUpdate({
-      target: [textThreads.wardId, textThreads.mobile],
+      target: [textThreads.wardId, textThreads.numberGroup, textThreads.mobile],
       set: { memberId: sql`COALESCE(${textThreads.memberId}, excluded.member_id)` },
     })
     .returning({ id: textThreads.id })
@@ -219,7 +238,7 @@ export async function textedNumbers(ward: WardId, groups: NumberGroup[]) {
  * only the first of a leader's answers that day says who it's from.
  */
 async function withIntro(ward: WardId, threadId: number, body: string, group: NumberGroup, talking = false) {
-  const fromHere = inWard(textMessages, ward, eq(textMessages.threadId, threadId), eq(textMessages.numberGroup, group), gotOne)
+  const fromHere = inWard(textMessages, ward, eq(textMessages.threadId, threadId), gotOne)
   const [[before], [recent], [site]] = await Promise.all([
     db.select({ id: textMessages.id }).from(textMessages).where(fromHere).limit(1),
     db
@@ -272,7 +291,7 @@ export async function sendText({
 }) {
   const from = group ?? numberFor(about.organization)
   if (await whyNotNow(ward, mobile, from, about.category)) return null
-  const threadId = await openThread(ward, mobile)
+  const threadId = await openThread(ward, mobile, from)
   const text = asWritten ? body : await withIntro(ward, threadId, body, from, talking)
   // Saved first, so a text that goes out always shows in the conversation.
   const [row] = await db
@@ -379,7 +398,7 @@ export async function scheduleReminders(id: number) {
   const group = numberFor(organization)
   if (wanted.length === 0 || (await whyNotNow(ward, mobile, group, 'appointments'))) return 0
 
-  const threadId = await openThread(ward, mobile)
+  const threadId = await openThread(ward, mobile, group)
   const had = await db
     .select()
     .from(textMessages)
@@ -493,13 +512,14 @@ export async function appointmentChanged(
     if (!mobile) return false
 
     const { event, text } = wording(ward, change, appointment, appointment.startsAt, await wardAddress(ward))
-    const mayText = appointment.textsOk && !(await whyNotNow(ward, mobile, numberFor(organization), 'appointments'))
-    if (mayText) await openThread(ward, mobile)
+    const group = numberFor(organization)
+    const mayText = appointment.textsOk && !(await whyNotNow(ward, mobile, group, 'appointments'))
+    if (mayText) await openThread(ward, mobile, group)
     // The line shows only in a conversation that exists. Booking alone doesn't start one.
     await db.execute(sql`
       INSERT INTO text_messages (ward_id, thread_id, direction, body, kind, appointment_id, organization, status)
       SELECT ward_id, id, 'event', ${event}::text, 'automatic', ${id}::int, ${organization}::text, 'received'
-      FROM text_threads WHERE ward_id = ${ward.id} AND mobile = ${mobile}
+      FROM text_threads WHERE ward_id = ${ward.id} AND number_group = ${group} AND mobile = ${mobile}
     `)
     if (!mayText) return false
 

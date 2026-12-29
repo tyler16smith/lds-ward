@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from 'drizzle-orm'
 import type { SessionUser } from '../shared/contract.ts'
 import { firstName } from '../shared/outreach.ts'
 import { can, presidencyOf, ROLES } from '../shared/permissions.ts'
@@ -20,7 +20,7 @@ import { conflict, unavailable } from './http.ts'
 import type { Presidency } from './presidency.ts'
 import { limit } from './rate-limit.ts'
 import { appointments, members, portalUsers, textMessages, textReads, textThreads, wards } from './schema.ts'
-import { isOptedOut } from './texting.ts'
+import { isOptedOut, sharedNames } from './texting.ts'
 import { canText, isReal, sendSms, textingMode, whyNotInTest } from './sms.ts'
 import { inWard, settingsOf, wardColumns, wardUrl, type Ward } from './ward.ts'
 
@@ -60,6 +60,7 @@ export async function myAlerts(ward: Ward, user: Pick<SessionUser, 'id' | 'role'
           ne(portalUsers.id, user.id),
           eq(portalUsers.alertBackup, true),
           isNotNull(portalUsers.alertsOkAt),
+          isNull(portalUsers.releasedAt),
         ),
       )
       .orderBy(asc(portalUsers.id))
@@ -121,22 +122,27 @@ export type Reply = {
   organization: Organization | null
   /** Our text they were answering, if there was one. */
   answering: number | null
+  /** The leader looking after the conversation. */
+  assignedTo: number | null
 }
 
-/** Who hears about a reply: whoever wrote the text it answers, or whose appointment that was about, or their group's backup. */
-async function whoHears(ward: Ward, from: string, { organization }: Reply, answered?: { authorId: number | null; leaderId: number | null }) {
+/** Who hears about a reply: whoever looks after the conversation, or wrote the text it answers, or whose appointment that was about, or their group's backup. */
+async function whoHears(ward: Ward, from: string, { organization, assignedTo }: Reply, answered?: { authorId: number | null; leaderId: number | null }) {
   const accounts = await db
     .select()
     .from(portalUsers)
-    .where(inWard(portalUsers, ward, isNotNull(portalUsers.alertsOkAt), isNotNull(portalUsers.alertMobile)))
+    .where(inWard(portalUsers, ward, isNull(portalUsers.releasedAt), isNotNull(portalUsers.alertsOkAt), isNotNull(portalUsers.alertMobile)))
     .orderBy(asc(portalUsers.id))
   // An account can change roles after sending a text. Only someone who can open the reply hears of it.
-  const able = accounts.filter((a) => can(a.role, 'messages') && presidencyOf(a.role) === organization && a.alertMobile !== from)
+  const others = accounts.filter((a) => can(a.role, 'messages') && a.alertMobile !== from)
+  const able = others.filter((a) => presidencyOf(a.role) === organization)
+  // The bishopric can look after a presidency's conversation, and then they hear about it.
+  const assigned = others.find((a) => a.id === assignedTo && [null, organization].includes(presidencyOf(a.role)))
   const sender =
     able.find((a) => a.id === answered?.authorId) ??
     (answered?.leaderId ? able.find((a) => a.leaderId === answered.leaderId) : undefined)
   const backup = able.find((a) => a.alertBackup)
-  const user = sender ?? backup
+  const user = assigned ?? sender ?? backup
   return user && { user, toThem: user === sender }
 }
 
@@ -190,7 +196,7 @@ export async function alertLeader(ward: Ward, from: string, reply: Reply & { bod
       .from(textThreads)
       .leftJoin(members, eq(members.id, textThreads.memberId))
       .where(inWard(textThreads, ward, eq(textThreads.id, reply.threadId)))
-    const who = thread?.name ? firstName(thread.name) : formatMobile(from)
+    const who = thread?.name ? firstName(thread.name) : ((await sharedNames(ward, [from])).get(from) ?? formatMobile(from))
     const link = wardUrl(ward, `/portal/messages?thread=${reply.threadId}`)
     const { answer } = await sendAlert(ward, user.role, mobile, alertText(who, toThem, link))
     if (answer !== 'accepted') console.error(`Alert about text ${reply.id} not accepted: ${answer}`)
@@ -206,7 +212,7 @@ export async function sendDueAlerts() {
     .update(portalUsers)
     .set({ alertWaiting: false })
     .from(wards)
-    .where(and(eq(wards.id, portalUsers.wardId), eq(portalUsers.alertWaiting, true), lte(portalUsers.alertedAt, sql`now()`), isNotNull(portalUsers.alertMobile)))
+    .where(and(eq(wards.id, portalUsers.wardId), eq(portalUsers.alertWaiting, true), isNull(portalUsers.releasedAt), lte(portalUsers.alertedAt, sql`now()`), isNotNull(portalUsers.alertMobile)))
     .returning({ mobile: portalUsers.alertMobile, role: portalUsers.role, ward: wardColumns })
   let sent = 0
   for (const { mobile, role, ward } of due) {
@@ -245,6 +251,7 @@ export async function answeredAlert(group: NumberGroup, mobile: string, body: st
       and(
         eq(portalUsers.alertMobile, mobile),
         isNotNull(portalUsers.alertsOkAt),
+        isNull(portalUsers.releasedAt),
         sql`${portalUsers.alertedAt} > now() - make_interval(days => ${ANSWER_DAYS}::int)`,
         sql`NOT EXISTS (
           SELECT 1 FROM text_messages t JOIN text_threads h ON h.id = t.thread_id

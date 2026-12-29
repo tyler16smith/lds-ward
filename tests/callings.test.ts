@@ -2,10 +2,10 @@ import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { moveTypedCallings } from '../server/callings.ts'
 import { db } from '../server/db.ts'
-import { appointments, appointmentTypeLeaders, appointmentTypes, leaderHours, leaders, members, portalUsers } from '../server/schema.ts'
+import { appointments, appointmentTypeLeaders, appointmentTypes, leaderHours, leaders, members, portalUsers, textThreads } from '../server/schema.ts'
 import { isWardLeader } from '../shared/callings.ts'
 import { addDays, wardInstant, wardToday } from '../shared/time.ts'
-import { addAccount, call, json, leader, resetDatabase } from './helpers.ts'
+import { addAccount, call, json, leader, resetDatabase, signIn } from './helpers.ts'
 
 let cookie = ''
 beforeEach(async () => {
@@ -124,6 +124,45 @@ describe('who holds a calling', () => {
 })
 
 describe('releasing someone', () => {
+  it('ends their account right away, until the bishopric lets them back in', async () => {
+    const { cookie: bishop } = await leader('bishopric')
+    const [pat, deleted] = [await add({ calling: 'Executive Secretary', name: 'Pat Lee' }), await add({ calling: 'Assistant', name: 'Jo Lee' })]
+    const account = await addAccount('secretary', { leaderId: pat.id, alertMobile: '+18015550177', alertsOkAt: new Date(), alertBackup: true })
+    const other = await addAccount('secretary', { email: 'jo@example.com', leaderId: deleted.id })
+    const theirs = await signIn(account.email)
+    const [{ id: threadId }] = await db.insert(textThreads).values({ wardId: 1, mobile: '+18015550100', assignedTo: account.id }).returning()
+    const opens = async (who: string) => (await call('GET', '/api/portal/messages', { cookie: who })).status
+    expect(await opens(theirs)).toBe(200)
+
+    expect((await release(pat.id)).status).toBe(200)
+    expect(await opens(theirs)).toBe(401)
+    await expect(signIn(account.email)).rejects.toThrow('401')
+    expect(await db.select().from(textThreads)).toMatchObject([{ id: threadId, assignedTo: null }])
+    expect((await db.select().from(portalUsers).where(eq(portalUsers.id, account.id)))[0]).toMatchObject({ alertMobile: null, alertsOkAt: null, alertBackup: false })
+
+    // A clerk can release someone, but can't let them back in.
+    const restore = (who: string) => call('POST', `/api/portal/accounts/${account.id}/restore`, { cookie: who })
+    expect((await restore(cookie)).status).toBe(403)
+    expect((await restore(bishop)).status).toBe(200)
+    expect(await opens(theirs)).toBe(401)
+    expect(await opens(await signIn(account.email))).toBe(200)
+
+    // Deleting the calling does the same.
+    expect((await call('DELETE', `/api/portal/leaders/${deleted.id}`, { cookie })).status).toBe(200)
+    await expect(signIn(other.email)).rejects.toThrow('401')
+  })
+
+  it('never ends the last account that can manage accounts', async () => {
+    const { id } = await add({ calling: 'Bishop', name: 'Pat Lee' })
+    await addAccount('bishopric', { leaderId: id })
+    for (const res of [await release(id), await call('DELETE', `/api/portal/leaders/${id}`, { cookie })]) {
+      expect(res.status).toBe(409)
+      expect(await error(res)).toContain('only account')
+    }
+    await addAccount('bishopric', { email: 'next@example.com' })
+    expect((await release(id)).status).toBe(200)
+  })
+
   it('leaves the calling vacant, with nothing of theirs for the next person', async () => {
     const pat = await member('Pat Lee')
     const [row] = await db

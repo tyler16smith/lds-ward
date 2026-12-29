@@ -309,6 +309,15 @@ export const alertsInput = z.object({
   backup: z.boolean(),
 })
 
+/** Which inbox to mark as read. All of them if it's left out. */
+export const readAllInput = z.object({ group: z.enum(NUMBER_GROUPS).optional() })
+
+/** Null means nobody is looking after it. */
+export const assignInput = z.object({ userId: id('A leader').nullable() })
+
+/** The newest text the leader could see, so one that arrives meanwhile still opens it again. Null opens it. */
+export const doneInput = z.object({ doneTo: z.number().int().min(0).max(2_147_483_647).nullable() })
+
 /** Null takes the member off, for a conversation tied to the wrong person. */
 export const linkInput = z.object({ memberId: id('A member').nullable() })
 

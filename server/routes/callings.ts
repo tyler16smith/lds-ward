@@ -4,7 +4,7 @@ import { isVacant, VACANT } from '../../shared/callings.ts'
 import { leaderInput } from '../../shared/inputs.ts'
 import { can, type Role } from '../../shared/permissions.ts'
 import { ORGANIZATIONS, type Organization } from '../../shared/texting.ts'
-import { release } from '../callings.ts'
+import { release, removeCalling } from '../callings.ts'
 import { db } from '../db.ts'
 import { changes, conflict, forbidden, only } from '../http.ts'
 import { leaderRoute } from '../route.ts'
@@ -147,7 +147,7 @@ export function registerCallingRoutes(app: Hono) {
   })
 
   leaderRoute(app, 'DELETE /api/portal/leaders/:id', 'leaders', {}, async ({ id, ward }) => {
-    only(await db.delete(leaders).where(inWard(leaders, ward, eq(leaders.id, id))).returning())
+    only(await removeCalling(ward, id))
     return ok
   })
 }

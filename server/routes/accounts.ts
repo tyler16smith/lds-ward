@@ -26,7 +26,7 @@ import { badRequest, changes, conflict, only, unauthorized, unavailable } from '
 import { addWard, semesterOf, welcomeLetter } from '../new-ward.ts'
 import { clearLimit, clientAddress, limit, LOGIN_ADDRESS_LIMIT, LOGIN_LIMIT, NEW_WARD_LIMIT, purgeLimits } from '../rate-limit.ts'
 import { leaderRoute, rawRoute, siteRoute } from '../route.ts'
-import { leaders, portalUsers, sessions } from '../schema.ts'
+import { leaders, portalUsers, sessions, textThreads } from '../schema.ts'
 import { seal, unseal } from '../seal.ts'
 import { inWard, wardAt, type Ward } from '../ward.ts'
 
@@ -202,6 +202,8 @@ export function registerAccountRoutes(app: Hono) {
           .where(inWard(portalUsers, ward, eq(portalUsers.id, id), wardsOwn))
           .returning({ id: portalUsers.id }),
       )
+      // They may not be able to open those conversations now.
+      if (rest.role !== undefined) await db.update(textThreads).set({ assignedTo: null }).where(inWard(textThreads, ward, eq(textThreads.assignedTo, id)))
       if (password) await db.delete(sessions).where(eq(sessions.userId, id))
       // A different leader means different appointments on their calendar.
       if (body.leaderId !== undefined) after('Updating calendars', () => pushAppointments({ userId: id }))
@@ -217,6 +219,17 @@ export function registerAccountRoutes(app: Hono) {
     // While we still can. Otherwise our calendar would stay in their Google account, never changing.
     await disconnectGoogle(id)
     only(await db.delete(portalUsers).where(inWard(portalUsers, ward, eq(portalUsers.id, id))).returning({ id: portalUsers.id }))
+    return ok
+  })
+
+  leaderRoute(app, 'POST /api/portal/accounts/:id/restore', 'accounts', {}, async ({ id, ward }) => {
+    only(
+      await db
+        .update(portalUsers)
+        .set({ releasedAt: null })
+        .where(inWard(portalUsers, ward, eq(portalUsers.id, id), wardsOwn))
+        .returning({ id: portalUsers.id }),
+    )
     return ok
   })
 }

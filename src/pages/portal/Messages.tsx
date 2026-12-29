@@ -1,12 +1,13 @@
-import { ArrowLeft, CalendarCheck, ChevronDown, UserRound, UserRoundPlus } from 'lucide-react'
+import { ArrowLeft, CalendarCheck, Check, ChevronDown, UserRound, UserRoundPlus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { can, presidencyOf, type Role } from '../../../shared/permissions.ts'
-import { formatMobile, MAX_TEXT, ORGANIZATION_LABELS, whyNotSent, type NoTextReason, type TextingMode } from '../../../shared/texting.ts'
+import { formatMobile, INBOX_LABELS, MAX_TEXT, NUMBER_GROUPS, NUMBER_LABELS, ORGANIZATION_LABELS, whyNotSent, type NoTextReason, type NumberGroup, type TextingMode } from '../../../shared/texting.ts'
 import { ActionButton, Button, Composer, FullPage, Load, LoadError, MediaButton, SidePanel, Skeleton, SkeletonBox } from '../../components/ui'
-import { SearchMenu } from '../../components/ui/dropdowns'
+import { DropdownMenu, SearchMenu, Select } from '../../components/ui/dropdowns'
 import { api, mediaUrl, type Response } from '../../lib/api'
 import { formatInstant, formatShort } from '../../lib/dates'
+import { useAction } from '../../lib/useAction'
 import { useApi, type ApiResult } from '../../lib/useApi'
 import { useLive } from '../../lib/useLive'
 import { MemberForm } from './MemberForm'
@@ -35,14 +36,15 @@ const pictureNote = (count: number) => (count === 1 ? 'Sent a picture' : `Sent $
 const whoIs = ({ name, mobile }: { name: string | null; mobile: string }) => name ?? formatMobile(mobile)
 
 const filters = [
-  { key: 'all', label: 'All', shows: () => true, empty: '' },
+  { key: 'open', label: 'Open', shows: (t: Threads[number]) => !t.done, empty: 'Nothing needs an answer here.' },
   { key: 'unread', label: 'Unread', shows: (t: Threads[number]) => t.unread, empty: 'You’ve read everything.' },
   {
     key: 'unknown',
     label: 'Unknown',
-    shows: (t: Threads[number]) => t.memberId === null,
+    shows: (t: Threads[number]) => t.name === null,
     empty: 'No texts from numbers we don’t know.',
   },
+  { key: 'done', label: 'Done', shows: (t: Threads[number]) => t.done, empty: 'Nothing is marked done yet.' },
 ] as const
 
 const avatarColors = ['bg-pine', 'bg-org-activities', 'bg-org-institute', 'bg-org-temple', 'bg-org-quorum']
@@ -69,28 +71,48 @@ function Avatar({ name, memberId }: { name: string | null; memberId: number | nu
 const rowClass = 'flex w-full items-start gap-3 border-b border-edge px-4 py-3.5 text-left'
 const paneNote = 'p-4 text-muted'
 
+const inboxOptions = [
+  ...NUMBER_GROUPS.map((group) => ({ value: group as string, label: INBOX_LABELS[group] })),
+  { value: '', label: 'All four' },
+]
+
 function ThreadList({
   request,
+  role,
   openId,
   onOpen,
 }: {
   request: ApiResult<Response<'GET /api/portal/messages'>>
+  role: Role
   openId: number | null
   onOpen: (id: number) => void
 }) {
-  const [filter, setFilter] = useState<(typeof filters)[number]['key']>('all')
+  const [filter, setFilter] = useState<(typeof filters)[number]['key']>('open')
+  const [chosen, setChosen] = useState<string | null>(null)
   const { shows, empty } = filters.find((f) => f.key === filter)!
-  const unread = request.data?.threads.filter((t) => t.unread).length ?? 0
+  const all = request.data?.threads ?? []
+  const everyInbox = presidencyOf(role) === null
+  // Opens on the bishopric's, or on the one a link leads to.
+  const inbox = everyInbox ? (chosen ?? all.find((t) => t.id === openId)?.group ?? 'executive_secretary') : ''
+  const isHere = (t: Threads[number]) => inbox === '' || t.group === inbox
+  const unread = all.filter((t) => t.unread && isHere(t)).length
+  const elsewhere = all.filter((t) => t.unread).length - unread
   return (
     <>
       <div className="flex min-h-18 items-center justify-between gap-2 pr-2 pl-4">
         <h1 className="text-2xl">Messages</h1>
         {unread > 0 && (
-          <ActionButton onAction={() => api('POST /api/portal/messages/read').then(request.reload)}>
+          <ActionButton onAction={() => api('POST /api/portal/messages/read', { body: { group: (inbox || undefined) as NumberGroup | undefined } }).then(request.reload)}>
             Mark all as read
           </ActionButton>
         )}
       </div>
+      {everyInbox && (
+        <div className="px-4 pb-2">
+          <Select label="Inbox" hideLabel options={inboxOptions} value={inbox} onChange={setChosen} />
+          {elsewhere > 0 && <p className="pt-1 text-sm text-muted">{elsewhere} unread in other inboxes</p>}
+        </div>
+      )}
       <div role="group" aria-label="Show" className="flex border-b border-edge px-1">
         {filters.map((f) => (
           <Button
@@ -113,7 +135,7 @@ function ThreadList({
         ) : (
           <Load request={request} skeleton={<ThreadListSkeleton />}>
             {({ threads }) => {
-              const shown = threads.filter(shows)
+              const shown = threads.filter((t) => isHere(t) && shows(t))
               if (threads.length === 0) {
                 return <p className={paneNote}>No texts yet. They show up here when someone books with texts on, or texts the ward.</p>
               }
@@ -139,6 +161,11 @@ function ThreadList({
                               {t.last.status === 'failed' && <span className="text-danger">Not sent: </span>}
                               {t.last.direction === 'out' && t.last.status !== 'failed' && 'Ward: '}
                               {t.last.body || pictureNote(t.last.pictures)}
+                              {(t.assigned || inbox === '') && (
+                                <span className="block">
+                                  {[inbox === '' && everyInbox && INBOX_LABELS[t.group], t.mine ? 'Yours' : t.assigned].filter(Boolean).join(' · ')}
+                                </span>
+                              )}
                             </span>
                             {t.unread && (
                               <span className="mt-1.5 size-2.5 shrink-0 rounded-full bg-primary">
@@ -359,7 +386,9 @@ function WhoButton({ thread, onDone }: { thread: Thread; onDone: () => void }) {
               <Avatar name={thread.name} memberId={thread.memberId} />
               <span className="min-w-0">
                 <span className="block truncate text-xl">{whoIs(thread)}</span>
-                {!linked && <span className="block font-sans text-sm font-normal text-muted">Link to member</span>}
+                {!linked && (
+                  <span className="block font-sans text-sm font-normal text-muted">{thread.name ? 'They share this phone' : 'Link to member'}</span>
+                )}
               </span>
               <ChevronDown aria-hidden className="size-4 shrink-0 text-muted" />
             </>
@@ -393,6 +422,43 @@ function WhoButton({ thread, onDone }: { thread: Thread; onDone: () => void }) {
         </SidePanel>
       )}
     </>
+  )
+}
+
+/** Whose job this conversation is, and whether it still needs an answer. */
+function Handling({ thread, reload }: { thread: Thread; reload: () => void }) {
+  const { error, run } = useAction()
+  const assigned = thread.leaders.find((l) => l.id === thread.assignedTo)
+  const assign = (userId: number | null) =>
+    void run(() => api('PUT /api/portal/messages/:id/assign', { id: thread.id, body: { userId } }).then(reload))
+  const newestIn = thread.messages.reduce((newest, m) => (m.direction === 'in' ? Math.max(newest, m.id) : newest), 0)
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 border-b border-edge px-4 lg:px-6">
+      <DropdownMenu
+        variant="ghost"
+        className="-ml-3"
+        trigger={
+          <>
+            {assigned ? `Assigned to ${assigned.name}` : 'Assign'}
+            <ChevronDown aria-hidden className="size-4" />
+          </>
+        }
+        groups={[
+          thread.leaders.map((l) => ({ label: l.name, icon: l.id === thread.assignedTo ? Check : UserRound, onSelect: () => assign(l.id) })),
+          ...(assigned ? [[{ label: 'Nobody', onSelect: () => assign(null) }]] : []),
+        ]}
+      />
+      <ActionButton
+        onAction={() => api('PUT /api/portal/messages/:id/done', { id: thread.id, body: { doneTo: thread.done ? null : newestIn } }).then(reload)}
+      >
+        {thread.done ? 'Open again' : 'Mark done'}
+      </ActionButton>
+      {error && (
+        <p role="alert" className="w-full pb-2 text-sm text-danger">
+          {error}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -447,6 +513,7 @@ function Conversation({
           </ActionButton>
         )}
       </div>
+      <Handling thread={thread} reload={reload} />
       <div
         ref={box}
         role="region"
@@ -475,7 +542,7 @@ function Conversation({
           note={
             cannot ?? (
               <>
-                Texts aren’t private. Don’t ask for or send private details.
+                This goes from the {NUMBER_LABELS[thread.group]} number. Texts aren’t private, so don’t ask for or send private details.
                 {mode && modeNote[mode] && <span className="block">{modeNote[mode]}</span>}
               </>
             )
@@ -589,7 +656,7 @@ export default function Messages({ role }: { role: Role }) {
   return (
     <FullPage title="Messages" className="lg:grid lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[24rem_minmax(0,1fr)]">
       <div className={`h-full min-h-0 min-w-0 flex-col border-edge lg:flex lg:border-r ${openId ? 'hidden' : 'flex'}`}>
-        <ThreadList request={list} openId={openId} onOpen={(id) => setParams({ thread: String(id) })} />
+        <ThreadList request={list} role={role} openId={openId} onOpen={(id) => setParams({ thread: String(id) })} />
       </div>
       <div className={`h-full min-h-0 min-w-0 ${openId ? '' : 'hidden lg:block'}`}>
         {openId ? (
@@ -604,7 +671,7 @@ export default function Messages({ role }: { role: Role }) {
         ) : (
           <div className="grid h-full place-content-center gap-1 p-6 text-center text-muted">
             <p>Choose a conversation to read it.</p>
-            {presidencyOf(role) && <p className="text-sm">You see your presidency’s texts and the replies to them.</p>}
+            {presidencyOf(role) && <p className="text-sm">You see the texts to and from your presidency’s number.</p>}
             <p className="text-sm">The bishopric and executive secretaries can see every text.</p>
           </div>
         )}

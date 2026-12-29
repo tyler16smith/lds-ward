@@ -32,6 +32,13 @@ export const NUMBER_LABELS: Record<NumberGroup, string> = {
   ward: 'Ward',
 }
 
+/** What leaders call each number's inbox. Only ever shown in the portal. */
+export const INBOX_LABELS: Record<NumberGroup, string> = {
+  executive_secretary: 'Bishopric',
+  ...ORGANIZATION_LABELS,
+  ward: 'Ward announcements',
+}
+
 /** The number a group texts from. Null is the bishopric. */
 export const numberFor = (organization: Organization | null): NumberGroup => organization ?? 'executive_secretary'
 /** A list with a booking link is about meeting with someone. The bishopric's other lists are news for the ward. */

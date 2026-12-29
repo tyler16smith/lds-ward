@@ -71,8 +71,16 @@ export type TextThread = {
   id: number
   mobile: string
   memberId: number | null
-  /** The member's name, or null for a number we don't know. */
+  /** The member's name, or "Sam or Alex" when they share a phone. Null for a number we don't know. */
   name: string | null
+  /** Which of our numbers they text here. */
+  group: NumberGroup
+  /** Who is looking after it. */
+  assigned: string | null
+  /** Whether that's whoever is asking. */
+  mine: boolean
+  /** A leader marked it done, and they haven't texted since. */
+  done: boolean
   unread: boolean
   last: Pick<TextMessage, 'body' | 'pictures' | 'direction' | 'status'> & { at: Date }
 }
@@ -172,6 +180,8 @@ export type Account = {
   mustChangePassword: boolean
   /** The leader this person is, if they're one of the ward's leaders. */
   leaderId: number | null
+  /** When their calling ended. They can't sign in. */
+  releasedAt: Date | null
 }
 
 type Endpoint = { body?: unknown; query?: Record<string, string>; res: unknown }
@@ -271,6 +281,8 @@ export type Api = Contract<{
   'POST /api/portal/accounts': { body: Input<typeof inputs.accountInput>; res: Account }
   'PUT /api/portal/accounts/:id': { body: Partial<Input<typeof inputs.accountUpdateInput>>; res: Ok }
   'DELETE /api/portal/accounts/:id': { res: Ok }
+  /** Lets someone who was released sign in again. */
+  'POST /api/portal/accounts/:id/restore': { res: Ok }
 
   'GET /api/portal/announcements': { res: Announcement[] }
   'POST /api/portal/announcements': { body: Input<typeof inputs.announcementInput>; res: Announcement }
@@ -338,9 +350,12 @@ export type Api = Contract<{
   'DELETE /api/portal/my-alerts': { res: Ok }
 
   'GET /api/portal/messages': { res: { mode: TextingMode; threads: TextThread[] } }
-  'POST /api/portal/messages/read': { res: Ok }
+  'POST /api/portal/messages/read': { body: Input<typeof inputs.readAllInput>; res: Ok }
   'GET /api/portal/messages/:id': {
-    res: Pick<TextThread, 'id' | 'mobile' | 'memberId' | 'name'> & {
+    res: Pick<TextThread, 'id' | 'mobile' | 'memberId' | 'name' | 'group' | 'done'> & {
+      assignedTo: number | null
+      /** Who could look after it. */
+      leaders: { id: number; name: string }[]
       /** Who the number is linked to. The apartment comes from their home evening group. */
       member: (Pick<Member, 'phone' | 'mobile' | 'email' | 'organization'> & { apartment: string | null; callings: string[] }) | null
       messages: TextMessage[]
@@ -350,6 +365,8 @@ export type Api = Contract<{
   }
   'POST /api/portal/messages/:id': { body: Input<typeof inputs.replyInput>; res: Ok }
   'POST /api/portal/messages/:id/read': { body: Input<typeof inputs.readInput>; res: Ok }
+  'PUT /api/portal/messages/:id/assign': { body: Input<typeof inputs.assignInput>; res: Ok }
+  'PUT /api/portal/messages/:id/done': { body: Input<typeof inputs.doneInput>; res: Ok }
   /** What came with one text. The :id is the text's, not the conversation's. */
   'GET /api/portal/texts/:id/media': { res: TextMedia[] }
   /** The picture or video itself, for the page to show. mediaUrl() makes the address. */

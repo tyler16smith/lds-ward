@@ -1,20 +1,21 @@
-import { desc, eq, isNotNull, isNull, lte, max, ne, notInArray, or, sql } from 'drizzle-orm'
+import { asc, desc, eq, inArray, isNotNull, isNull, lte, max, ne, notInArray, or, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { alertsInput, linkInput, readInput, replyInput } from '../../shared/inputs.ts'
-import { presidencyOf } from '../../shared/permissions.ts'
+import type { SessionUser } from '../../shared/contract.ts'
+import { alertsInput, assignInput, doneInput, linkInput, readAllInput, readInput, replyInput } from '../../shared/inputs.ts'
+import { canOpenInbox, presidencyOf } from '../../shared/permissions.ts'
 import { sameName } from '../../shared/outreach.ts'
-import { isTurnedOff, NO_TEXT_REASONS, numberFor, whyNoReply, type NumberGroup } from '../../shared/texting.ts'
+import { isTurnedOff, NO_TEXT_REASONS, readerOf, whyNoReply, type NumberGroup } from '../../shared/texting.ts'
 import { callingsByMember } from '../callings.ts'
 import { db } from '../db.ts'
 import { conflict, notFound, only, unavailable } from '../http.ts'
 import type { Presidency } from '../presidency.ts'
 import { leaderRoute } from '../route.ts'
 import { myAlerts, saveAlerts, settleAlerts, turnOffAlerts } from '../alerts.ts'
-import { heGroupMembers, members, portalUsers, textMessages, textReads, textThreads } from '../schema.ts'
+import { heGroupMembers, members, portalUsers, textLog, textMessages, textReads, textThreads } from '../schema.ts'
 import { kindOf, readMedia } from '../bird.ts'
 import { signupFor } from '../signups.ts'
 import { textingMode, whyNotInTest } from '../sms.ts'
-import { isOptedOut, sendText } from '../texting.ts'
+import { isOptedOut, sendText, sharedNames } from '../texting.ts'
 import { inWard, type Ward } from '../ward.ts'
 
 const ok = { ok: true } as const
@@ -28,48 +29,42 @@ const MOST_MESSAGES = 500
 // A cancelled reminder never reached them, so it isn't part of the conversation.
 const wasKept = notInArray(textMessages.status, ['cancelled'])
 
-/** The texts a presidency can see: its own, and the replies to them. The rest of a conversation stays with the bishopric. */
-const ownTexts = (presidency: Presidency) => (presidency ? eq(textMessages.organization, presidency) : undefined)
+/** The newest text from them. Zero if they never texted, so a conversation we started can be done too. */
+const newestReply = sql`(SELECT COALESCE(max(m.id), 0) FROM text_messages m WHERE m.thread_id = ${textThreads.id} AND m.direction = 'in')`
+
+/** The conversations a presidency can open: the ones on its own number. */
+const ownThreads = (presidency: Presidency) => (presidency ? eq(textThreads.numberGroup, presidency) : undefined)
+/** The texts in them. */
+const ownTexts = (ward: Ward, presidency: Presidency) =>
+  presidency
+    ? inArray(textMessages.threadId, db.select({ id: textThreads.id }).from(textThreads).where(inWard(textThreads, ward, ownThreads(presidency))))
+    : undefined
 
 async function threadById(ward: Ward, id: number, presidency: Presidency) {
-  const isOwn = sql`(${presidency}::text IS NULL OR m.organization = ${presidency}::text)`
-  const thread = only(
+  const { linked, ...thread } = only(
     await db
       .select({
         id: textThreads.id,
         mobile: textThreads.mobile,
+        group: textThreads.numberGroup,
         memberId: textThreads.memberId,
-        name: members.name,
-        textedUs: sql<boolean>`EXISTS (
-          SELECT 1 FROM text_messages m WHERE m.thread_id = ${textThreads.id} AND m.direction = 'in' AND ${isOwn}
-        )`,
-        // The bishopric has two numbers, and answers from the one they texted.
-        texted: sql<NumberGroup | null>`(
-          SELECT m.number_group FROM text_messages m
-          WHERE m.thread_id = ${textThreads.id} AND m.direction = 'in' AND m.organization IS NULL ORDER BY m.id DESC LIMIT 1
-        )`,
+        assignedTo: textThreads.assignedTo,
+        linked: members.name,
+        textedUs: sql<boolean>`EXISTS (SELECT 1 FROM text_messages m WHERE m.thread_id = ${textThreads.id} AND m.direction = 'in')`,
+        done: sql<boolean>`COALESCE(${textThreads.doneMessageId} >= ${newestReply}, false)`,
       })
       .from(textThreads)
       .leftJoin(members, eq(members.id, textThreads.memberId))
-      .where(
-        inWard(
-          textThreads,
-          ward,
-          eq(textThreads.id, id),
-          presidency
-            ? sql`EXISTS (
-                SELECT 1 FROM text_messages m WHERE m.thread_id = ${textThreads.id} AND m.direction <> 'event' AND ${isOwn}
-              )`
-            : undefined,
-        ),
-      ),
+      .where(inWard(textThreads, ward, eq(textThreads.id, id), ownThreads(presidency))),
     'That conversation no longer exists.',
   )
-  const { texted, ...rest } = thread
-  const group = (presidency ? null : texted) ?? numberFor(presidency)
-  const [optedOut, signup] = await Promise.all([isOptedOut(group, thread.mobile), signupFor(ward, thread.mobile)])
-  const turnedOff = signup !== null && isTurnedOff(signup, group, 'direct')
-  return { ...rest, group, optedOut, agreed: signup !== null, turnedOff }
+  const [optedOut, signup, shared] = await Promise.all([
+    isOptedOut(thread.group, thread.mobile),
+    signupFor(ward, thread.mobile),
+    linked === null ? sharedNames(ward, [thread.mobile]) : null,
+  ])
+  const turnedOff = signup !== null && isTurnedOff(signup, thread.group, 'direct')
+  return { ...thread, name: linked ?? shared?.get(thread.mobile) ?? null, optedOut, agreed: signup !== null, turnedOff }
 }
 
 /** Bird's id for a text someone can see, and the files that came with it. */
@@ -78,10 +73,31 @@ async function textWithMedia(ward: Ward, id: number, presidency: Presidency) {
     await db
       .select({ providerId: textMessages.providerId, media: textMessages.media })
       .from(textMessages)
-      .where(inWard(textMessages, ward, eq(textMessages.id, id), wasKept, ownTexts(presidency))),
+      .where(inWard(textMessages, ward, eq(textMessages.id, id), wasKept, ownTexts(ward, presidency))),
     'That text no longer exists.',
   )
 }
+
+/** Who can look after a conversation: everyone here who can open it. */
+async function whoCanOpen(ward: Ward, group: NumberGroup) {
+  const accounts = await db
+    .select({ id: portalUsers.id, name: portalUsers.name, role: portalUsers.role })
+    .from(portalUsers)
+    .where(inWard(portalUsers, ward, isNull(portalUsers.releasedAt)))
+    .orderBy(asc(portalUsers.name))
+  return accounts.filter(({ role }) => canOpenInbox(role, group)).map(({ id, name }) => ({ id, name }))
+}
+
+/** The page checks for new texts every few seconds, so looking at one for a while counts once an hour. */
+const logView = (ward: Ward, threadId: number, user: Pick<SessionUser, 'id' | 'name'>) =>
+  db.execute(sql`
+    INSERT INTO text_log (ward_id, thread_id, user_id, user_name, action)
+    SELECT ${ward.id}::int, ${threadId}::int, ${user.id}::int, ${user.name}::text, 'viewed'
+    WHERE NOT EXISTS (
+      SELECT 1 FROM text_log WHERE ward_id = ${ward.id} AND thread_id = ${threadId} AND user_id = ${user.id} AND action = 'viewed'
+        AND at > now() - interval '1 hour'
+    )
+  `)
 
 /** A few details about who a number is linked to. */
 async function memberDetails(ward: Ward, id: number | null) {
@@ -128,7 +144,7 @@ const newestIn = (ward: Ward, presidency: Presidency) =>
   db
     .select({ threadId: textMessages.threadId, id: max(textMessages.id) })
     .from(textMessages)
-    .where(inWard(textMessages, ward, eq(textMessages.direction, 'in'), ownTexts(presidency)))
+    .where(inWard(textMessages, ward, eq(textMessages.direction, 'in'), ownTexts(ward, presidency)))
     .groupBy(textMessages.threadId)
 
 export function registerMessageRoutes(app: Hono) {
@@ -148,10 +164,20 @@ export function registerMessageRoutes(app: Hono) {
     const presidency = presidencyOf(user.role)
     const [threads, last, newest, reads] = await Promise.all([
       db
-        .select({ id: textThreads.id, mobile: textThreads.mobile, memberId: textThreads.memberId, name: members.name })
+        .select({
+          id: textThreads.id,
+          mobile: textThreads.mobile,
+          group: textThreads.numberGroup,
+          memberId: textThreads.memberId,
+          name: members.name,
+          assigned: portalUsers.name,
+          mine: sql<boolean>`COALESCE(${textThreads.assignedTo} = ${user.id}, false)`,
+          doneTo: textThreads.doneMessageId,
+        })
         .from(textThreads)
         .leftJoin(members, eq(members.id, textThreads.memberId))
-        .where(inWard(textThreads, ward)),
+        .leftJoin(portalUsers, eq(portalUsers.id, textThreads.assignedTo))
+        .where(inWard(textThreads, ward, ownThreads(presidency))),
       db
         .selectDistinctOn([textMessages.threadId], {
           id: textMessages.id,
@@ -168,7 +194,7 @@ export function registerMessageRoutes(app: Hono) {
             textMessages,
             ward,
             wasKept,
-            ownTexts(presidency),
+            ownTexts(ward, presidency),
             ne(textMessages.direction, 'event'),
             // A reminder that is still to come isn't the last thing said.
             or(isNull(textMessages.sendAt), lte(textMessages.sendAt, new Date())),
@@ -178,6 +204,7 @@ export function registerMessageRoutes(app: Hono) {
       newestIn(ward, presidency),
       db.select().from(textReads).where(eq(textReads.userId, user.id)),
     ])
+    const shared = await sharedNames(ward, threads.filter((t) => t.memberId === null).map((t) => t.mobile))
     const newestFirst = last.sort((a, b) => b.at.getTime() - a.at.getTime() || b.id - a.id)
     const byId = new Map(threads.map((t) => [t.id, t]))
     const newestId = new Map(newest.map((n) => [n.threadId, n.id ?? 0]))
@@ -187,14 +214,23 @@ export function registerMessageRoutes(app: Hono) {
       threads: newestFirst.flatMap(({ threadId, body, pictures, direction, status, at }) => {
         const thread = byId.get(threadId)
         const unread = (newestId.get(threadId) ?? 0) > (readTo.get(threadId) ?? 0)
-        return thread ? [{ ...thread, last: { body, pictures, direction, status, at }, unread }] : []
+        if (!thread) return []
+        const { doneTo, name, ...rest } = thread
+        const done = doneTo !== null && doneTo >= (newestId.get(threadId) ?? 0)
+        return [{ ...rest, name: name ?? shared.get(rest.mobile) ?? null, last: { body, pictures, direction, status, at }, unread, done }]
       }),
     }
   })
 
-  leaderRoute(app, 'POST /api/portal/messages/read', 'messages', {}, async ({ user, ward }) => {
-    const rows = (await newestIn(ward, presidencyOf(user.role))).flatMap(({ threadId, id }) =>
-      id ? [{ userId: user.id, threadId, lastMessageId: id }] : [],
+  leaderRoute(app, 'POST /api/portal/messages/read', 'messages', { input: readAllInput }, async ({ body, user, ward }) => {
+    const presidency = presidencyOf(user.role)
+    const here = await db
+      .select({ id: textThreads.id })
+      .from(textThreads)
+      .where(inWard(textThreads, ward, ownThreads(presidency), body.group ? eq(textThreads.numberGroup, body.group) : undefined))
+    const ids = new Set(here.map((t) => t.id))
+    const rows = (await newestIn(ward, presidency)).flatMap(({ threadId, id }) =>
+      id && ids.has(threadId) ? [{ userId: user.id, threadId, lastMessageId: id }] : [],
     )
     if (rows.length > 0) await markRead(rows)
     await settleAlerts(ward, user.id)
@@ -203,9 +239,13 @@ export function registerMessageRoutes(app: Hono) {
 
   leaderRoute(app, 'GET /api/portal/messages/:id', 'messages', {}, async ({ id, user, ward }) => {
     const presidency = presidencyOf(user.role)
-    const { agreed, optedOut, textedUs, turnedOff, group: _group, ...thread } = await threadById(ward, id, presidency)
-    // A presidency gets a name and number. Emails, callings and apartments are for those who manage members.
-    const member = presidency ? null : await memberDetails(ward, thread.memberId)
+    const { agreed, optedOut, textedUs, turnedOff, ...thread } = await threadById(ward, id, presidency)
+    const [member, leaders] = await Promise.all([
+      // A presidency gets a name and number. Emails, callings and apartments are for those who manage members.
+      presidency ? null : memberDetails(ward, thread.memberId),
+      whoCanOpen(ward, thread.group),
+      logView(ward, id, user),
+    ])
     const messages = await db
       .select({
         id: textMessages.id,
@@ -221,10 +261,10 @@ export function registerMessageRoutes(app: Hono) {
       })
       .from(textMessages)
       .leftJoin(portalUsers, eq(portalUsers.id, textMessages.authorId))
-      .where(inWard(textMessages, ward, eq(textMessages.threadId, id), wasKept, ownTexts(presidency)))
+      .where(inWard(textMessages, ward, eq(textMessages.threadId, id), wasKept))
       .orderBy(desc(at), desc(textMessages.id))
       .limit(MOST_MESSAGES)
-    return { ...thread, member, messages: messages.reverse(), blocked: whyNoReply({ agreed, optedOut, textedUs, turnedOff }) ?? whyNotInTest(ward, thread.mobile) }
+    return { ...thread, member, leaders, messages: messages.reverse(), blocked: whyNoReply({ agreed, optedOut, textedUs, turnedOff }) ?? whyNotInTest(ward, thread.mobile) }
   })
 
   leaderRoute(app, 'POST /api/portal/messages/:id', 'messages', { input: replyInput }, async ({ id, body, user, ward }) => {
@@ -243,10 +283,11 @@ export function registerMessageRoutes(app: Hono) {
       category: thread.textedUs ? null : 'direct',
       talking: true,
       authorId: user.id,
-      organization: presidency,
+      organization: readerOf(thread.group),
       group: thread.group,
     })
     if (status === null) throw conflict(`You can’t text them: ${NO_TEXT_REASONS.opted_out}.`)
+    await db.insert(textLog).values({ wardId: ward.id, threadId: id, userId: user.id, userName: user.name, action: 'sent' })
     return ok
   })
 
@@ -254,6 +295,21 @@ export function registerMessageRoutes(app: Hono) {
     await threadById(ward, id, presidencyOf(user.role))
     await markRead([{ userId: user.id, threadId: id, lastMessageId: body.lastMessageId }])
     await settleAlerts(ward, user.id)
+    return ok
+  })
+
+  leaderRoute(app, 'PUT /api/portal/messages/:id/assign', 'messages', { input: assignInput }, async ({ id, body, user, ward }) => {
+    const { group } = await threadById(ward, id, presidencyOf(user.role))
+    if (body.userId !== null && !(await whoCanOpen(ward, group)).some((leader) => leader.id === body.userId)) {
+      throw notFound('That leader can’t open this conversation.')
+    }
+    await db.update(textThreads).set({ assignedTo: body.userId }).where(inWard(textThreads, ward, eq(textThreads.id, id)))
+    return ok
+  })
+
+  leaderRoute(app, 'PUT /api/portal/messages/:id/done', 'messages', { input: doneInput }, async ({ id, body, user, ward }) => {
+    await threadById(ward, id, presidencyOf(user.role))
+    await db.update(textThreads).set({ doneMessageId: body.doneTo }).where(inWard(textThreads, ward, eq(textThreads.id, id)))
     return ok
   })
 
@@ -279,14 +335,12 @@ export function registerMessageRoutes(app: Hono) {
         'That member no longer exists.',
       )
     }
-    only(
-      await db
-        .update(textThreads)
-        .set({ memberId: body.memberId })
-        .where(inWard(textThreads, ward, eq(textThreads.id, id)))
-        .returning({ id: textThreads.id }),
+    // The same phone on our other numbers is the same person.
+    const { mobile } = only(
+      await db.select({ mobile: textThreads.mobile }).from(textThreads).where(inWard(textThreads, ward, eq(textThreads.id, id))),
       'That conversation no longer exists.',
     )
+    await db.update(textThreads).set({ memberId: body.memberId }).where(inWard(textThreads, ward, eq(textThreads.mobile, mobile)))
     return ok
   })
 }

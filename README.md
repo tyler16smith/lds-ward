@@ -145,7 +145,7 @@ On Vercel, only the last two run, at `/api/cron/daily` and `/api/cron/lists`.
 
 **Leaders and callings** has every calling in the ward and who holds it. The public sees only the ones marked for the Ward leaders page. Clerks and the bishopric change them, and everyone who works with members sees them in the member list.
 
-To replace someone, release them and then fill the calling. That way the new person doesn't get the last one's appointments, hours or contact details. Anyone with upcoming appointments has to have them moved or cancelled first. Releasing someone doesn't remove their portal account.
+To replace someone, release them and then fill the calling. That way the new person doesn't get the last one's appointments, hours or contact details. Anyone with upcoming appointments has to have them moved or cancelled first. If their portal account says which leader they are, releasing them signs them out and ends it. The bishopric can let them back in under **Portal accounts**, and has to remove any account that isn't linked to a leader.
 
 Callings used to be typed on each member. After deploying the code for this, and not before, run this once to move them:
 
@@ -161,7 +161,7 @@ Elders Quorum and Relief Society presidencies can run their own schedules, lists
 2. Gives them an account under **Portal accounts** with the presidency's role, and chooses which leader they are.
 3. Adds an appointment type for that presidency under **Schedules**, like "Elders Quorum ministering interview," once the leaders take appointments. One type can't mix a presidency with other leaders.
 
-They can text only members whose organization is set under **Members**. Each group has its own number, and each text starts with who it's from, like "Relief Society:". The first one also asks them to save the number under that name. A reply goes to the group whose number it came to.
+They can text only members whose organization is set under **Members**. Each group has its own number, and each text starts with who it's from, like "Relief Society:". The first one also asks them to save the number under that name. A reply goes to the group whose number it came to, in that group's own inbox. The bishopric and executive secretaries can open all four inboxes. A conversation can be assigned to a leader, and marked done until the member texts again.
 
 ## Signing in with Google
 
@@ -193,7 +193,7 @@ Without these, **Connect** adds a test account locally, and the real site offers
 - People who sign up for texts get a confirmation, reminders a day and an hour before, and a text if the appointment moves or is cancelled. Leaders have to tell everyone else themselves.
 - **Text a list** sends 20 at a time while the page is open. Closing it stops the list, and **Continue** picks up where it left off without texting anyone twice.
 - Texts are deleted after 12 months, and notes to a leader 90 days after the appointment.
-- Leaders can turn on **Your text alerts** to get a text when someone replies. It goes to whoever wrote the text, or whoever the appointment is with, and says who replied but not what they said. One person in each group can also take the alerts that belong to nobody else. Short answers like "thanks" don't send one.
+- Leaders can turn on **Your text alerts** to get a text when someone replies. It goes to whoever the conversation is assigned to, then whoever wrote the text, or whoever the appointment is with, and says who replied but not what they said. One person in each group can also take the alerts that belong to nobody else. Short answers like "thanks" don't send one.
 - The site doesn't send email.
 - Come Follow Me links to the Church site. Lesson text isn't republished.
 

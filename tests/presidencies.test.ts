@@ -132,6 +132,8 @@ describe('a presidency’s appointments and schedules', () => {
       ['GET', '/api/portal/messages/:id'],
       ['POST', '/api/portal/messages/:id', { body: 'Hi' }],
       ['POST', '/api/portal/messages/:id/read', { lastMessageId: 1 }],
+      ['PUT', '/api/portal/messages/:id/assign', { userId: null }],
+      ['PUT', '/api/portal/messages/:id/done', { doneTo: 1 }],
       ['GET', '/api/portal/texts/:id/media'],
     ]
     const everything = async () =>
@@ -223,30 +225,27 @@ describe('a presidency’s lists', () => {
 })
 
 describe('a presidency’s texts', () => {
-  it('are its own and the replies to them, and the rest of the conversation stays hidden', async () => {
+  it('are the ones on its own number, in a conversation of its own', async () => {
     const { bishop, eq: elders, rs, list } = await setUp()
-    await textIn(SAM, 'Before anything')
-    await list(bishop, [1], null)
     await textIn(SAM, 'For the bishop')
+    await list(bishop, [1], null)
     expect(await threads(elders)).toEqual([])
-    expect(await bodies(elders, 1)).toBe(404)
 
-    // The number they text says who it's for, even if someone else texted them since.
     await list(elders, [1], 2)
     await textIn(SAM, 'For the bishop too')
-    expect(await bodies(elders, 1)).toEqual([expect.stringContaining('/b/')])
-    expect(await bodies(bishop, 1)).toContain('For the bishop too')
-
     await textIn(SAM, 'For the elders', { to: 'elders_quorum' })
-    expect(await threads(elders)).toMatchObject([{ id: 1, unread: true, last: { body: 'For the elders' } }])
-    expect(await bodies(elders, 1)).toEqual([expect.stringContaining('/b/'), 'For the elders'])
-    expect(await bodies(rs, 1)).toBe(404)
+    const all = await threads(bishop)
+    expect(all.map((t) => [t.group, t.name]).sort()).toEqual([['elders_quorum', 'Sam Lee'], ['executive_secretary', 'Sam Lee'], ['ward', 'Sam Lee']])
+    const idOf = (group: string) => all.find((t) => t.group === group)!.id
+    expect(await threads(elders)).toMatchObject([{ id: idOf('elders_quorum'), unread: true, last: { body: 'For the elders' } }])
+    expect(await bodies(elders, idOf('elders_quorum'))).toEqual([expect.stringContaining('/b/'), 'For the elders'])
+    for (const group of ['executive_secretary', 'ward']) expect(await bodies(elders, idOf(group))).toBe(404)
+    expect(await bodies(rs, idOf('elders_quorum'))).toBe(404)
 
-    await call('POST', '/api/portal/messages/1', { cookie: bishop, body: { body: 'Can you come Sunday?' } })
-    await textIn(SAM, 'Private answer')
-    expect(await threads(elders)).toMatchObject([{ last: { body: 'For the elders' } }])
-    expect(JSON.stringify(await bodies(elders, 1))).not.toMatch(/Private|Sunday|bishop|Before/)
-    expect(await bodies(bishop, 1)).toHaveLength(8)
+    // The bishopric answers there as the Elders Quorum, and its presidency sees who wrote it.
+    await call('POST', `/api/portal/messages/${idOf('elders_quorum')}`, { cookie: bishop, body: { body: 'Can you come Sunday?' } })
+    expect(await bodies(elders, idOf('elders_quorum'))).toHaveLength(3)
+    expect(await bodies(bishop, idOf('executive_secretary'))).toEqual(['For the bishop', 'For the bishop too'])
   })
 
   it('show a name and number, but not the member’s other details', async () => {
@@ -259,8 +258,9 @@ describe('a presidency’s texts', () => {
   it('count a reply on its list only when the reply was to them', async () => {
     const { bishop, eq: elders, list } = await setUp()
     const id = await list(elders, [1], null)
+    await textIn(SAM, 'Hi bishop')
     const replied = async () => ((await (await call('GET', `/api/portal/outreach/${id}`, { cookie: elders })).json()) as { recipients: { replied: boolean }[] }).recipients[0].replied
-    await call('POST', '/api/portal/messages/1', { cookie: bishop, body: { body: 'Hi' } })
+    await call('POST', '/api/portal/messages/2', { cookie: bishop, body: { body: 'Hi' } })
     await textIn(SAM, 'To the bishop')
     expect(await replied()).toBe(false)
     await call('POST', '/api/portal/messages/1', { cookie: elders, body: { body: 'Hi again' } })
@@ -280,7 +280,8 @@ describe('a presidency’s texts', () => {
     await book(2, '16:00')
     await list(bishop, [1], null)
     await textIn(SAM, 'Answering the bishop')
-    const seen = JSON.stringify(await bodies(elders, 1))
+    const [{ id }] = await threads(elders)
+    const seen = JSON.stringify(await bodies(elders, id))
     expect(seen).toContain('Elder Park')
     expect(seen).not.toMatch(/Bishop|Answering/)
     const reminders = (await db.select().from(textMessages)).filter((t) => t.reminder)
@@ -305,7 +306,7 @@ describe('a presidency’s texts', () => {
     await textIn(SAM, 'Hi elders', { to: 'elders_quorum' })
     await list(rs, [2], null)
     await textIn(ANN, 'Hi sisters', { to: 'relief_society' })
-    await call('POST', '/api/portal/messages/read', { cookie: elders })
+    await call('POST', '/api/portal/messages/read', { cookie: elders, body: {} })
     expect((await threads(elders)).map((t) => t.unread)).toEqual([false])
     expect((await threads(rs)).map((t) => t.unread)).toEqual([true])
     expect((await threads(bishop)).map((t) => t.unread)).toEqual([true, true])

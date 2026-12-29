@@ -32,6 +32,7 @@ export function Select({
   defaultValue = options[0]?.value,
   value,
   onChange,
+  hideLabel,
 }: FieldProps & {
   name?: string
   options: { value: string | number; label: string }[]
@@ -39,11 +40,13 @@ export function Select({
   /** Pass value and onChange to control it. Leave both out inside a Form. */
   value?: string
   onChange?: (value: string) => void
+  /** For one whose choices explain themselves. Screen readers still get the label. */
+  hideLabel?: boolean
 }) {
   const container = useDropdownContainer()
   const items = options.map((option) => ({ value: String(option.value), label: option.label }))
   return (
-    <Field label={label} hint={hint} className={className} required>
+    <Field label={label} hint={hint} className={className} required hideLabel={hideLabel}>
       {({ id, describedBy }) => (
         <Base.Root
           name={name}

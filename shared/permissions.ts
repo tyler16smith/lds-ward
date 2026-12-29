@@ -1,4 +1,4 @@
-import { ORGANIZATIONS, type Organization } from './texting.ts'
+import { ORGANIZATIONS, readerOf, type NumberGroup, type Organization } from './texting.ts'
 
 /** What a portal account may work on. Every portal route names one of these. */
 export const PERMISSIONS = [
@@ -85,3 +85,7 @@ export function can(role: Role, permission: Permission) {
 
 /** The presidency an account belongs to. Null means it isn't limited to one. */
 export const presidencyOf = (role: Role): Organization | null => ORGANIZATIONS.find((o) => o === role) ?? null
+
+/** Whether an account can open what people text to a number. The bishopric and secretaries read all four, and a presidency its own. */
+export const canOpenInbox = (role: Role, group: NumberGroup) =>
+  can(role, 'messages') && (presidencyOf(role) === null || presidencyOf(role) === readerOf(group))

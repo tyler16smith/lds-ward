@@ -139,6 +139,8 @@ Built before Phase 2, so nothing depends on Twilio any more. Bird can't schedule
 
 ## Phase 4: Replies and inboxes
 
+Built. `CLAUDE.md` has the rules that came out of it.
+
 **Who can read what**
 
 | Who | Inboxes |

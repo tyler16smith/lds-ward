@@ -39,7 +39,7 @@ import {
   surveyResponses,
 } from '../schema.ts'
 import { isSignedUp } from '../signups.ts'
-import { linkThread, linkThreads, stoppedAll, stopTextsFor } from '../texting.ts'
+import { linkThreads, stoppedAll, stopTextsFor } from '../texting.ts'
 import { removeUnusedUpload } from '../uploads.ts'
 import { inWard } from '../ward.ts'
 
@@ -150,7 +150,7 @@ export function registerPortalRoutes(app: Hono) {
       .insert(members)
       .values({ ...body, wardId: ward.id, mobile: toMobile(body.phone) })
       .returning(memberColumns)
-    await linkThread(ward, row.mobile)
+    await linkThreads(ward, [row.mobile])
     return row
   })
   leaderRoute(app, 'POST /api/portal/members/import', 'members', { input: memberImportInput }, async ({ body, user, ward }) => {
@@ -187,7 +187,7 @@ export function registerPortalRoutes(app: Hono) {
           .where(inWard(members, ward, eq(members.id, id)))
           .returning({ mobile: members.mobile }),
       )
-      if (mobile !== old.mobile) await linkThread(ward, mobile)
+      if (mobile !== old.mobile) await linkThreads(ward, [mobile])
       // Their callings go by the name on the list.
       if (body.name) await db.update(leaders).set({ name: body.name }).where(inWard(leaders, ward, eq(leaders.memberId, id)))
       return ok
@@ -229,7 +229,7 @@ export function registerPortalRoutes(app: Hono) {
     const [member] = rowsOf<{ id: number }>(result)
     if (!member) throw conflict('Someone already added this person.')
     await db.update(surveyResponses).set({ memberId: member.id }).where(inWard(surveyResponses, ward, eq(surveyResponses.id, id)))
-    await linkThread(ward, toMobile(payload.phone))
+    await linkThreads(ward, [toMobile(payload.phone)])
     return ok
   })
   leaderRoute(app, 'DELETE /api/portal/surveys/:id', 'members', {}, async ({ id, ward }) => {

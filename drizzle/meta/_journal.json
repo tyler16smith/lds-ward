@@ -134,6 +134,13 @@
       "when": 1798560267778,
       "tag": "0018_sign_up_for_texts",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798560940673,
+      "tag": "0019_inboxes",
+      "breakpoints": true
     }
   ]
 }
