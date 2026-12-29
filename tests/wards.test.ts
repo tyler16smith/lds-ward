@@ -81,6 +81,7 @@ async function setUp() {
     await db.insert(t.outreachRecipients).values({ wardId, outreachId: id, memberId: id, token: token(wardId), status: 'done' })
     await db.insert(t.textLog).values({ wardId, threadId: id, userName: name, action: 'viewed' })
     await db.insert(t.textMessages).values({ wardId, threadId: id, direction: 'in', body: name, kind: 'person', status: 'received', providerId: `sms_ward${wardId}`, numberGroup: 'ward', pictures: 1, media: [{ id: PICTURE, type: 'image/png' }] })
+    await db.insert(t.textReports).values({ wardId, mobile: SAM, messageId: id, reason: 'other', note: name })
   }
   // A member's calling in each ward. These come last, so the ids above stay the same.
   for (const wardId of [1, 2]) await db.insert(t.leaders).values({ wardId, name: `Ward${wardId}`, memberId: wardId, calling: `Ward${wardId} Teacher` })
@@ -229,6 +230,7 @@ const others: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'PUT /api/texts': () => ({ offGroups: ['ward'], offCategories: ['direct'] }),
   'POST /api/texts/stop': () => undefined,
   'POST /api/texts/leave': () => undefined,
+  'POST /api/texts/report': () => ({ reason: 'other' }),
   'POST /api/texts/signout': () => undefined,
   'POST /api/prayer': () => ({ name: 'Jo' }),
   'POST /api/datenight': () => ({ host: 'Jo', activity: 'Games', guySpots: 1, girlSpots: 1, meetAt: 'Here' }),

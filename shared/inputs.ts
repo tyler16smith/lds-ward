@@ -4,7 +4,7 @@ import { MAX_IMPORT } from './memberImport.ts'
 import { FIRST_NAME, LAST_WEEK, LINK, REPEAT_MONTHS, unknownBlanks } from './outreach.ts'
 import { ROLES } from './permissions.ts'
 import { TEMPLATE_KEYS } from './templates.ts'
-import { GENDERS, MAX_TEXT, NEEDS_MOBILE, NUMBER_GROUPS, ORGANIZATIONS, TEXT_CATEGORIES, toMobile } from './texting.ts'
+import { GENDERS, MAX_TEXT, NEEDS_MOBILE, NUMBER_GROUPS, ORGANIZATIONS, REPORT_REASONS, TEXT_CATEGORIES, toMobile, type ReportReason } from './texting.ts'
 import { isWardSlug } from './wards.ts'
 
 // What the API accepts. The server validates with these, and the client's types come from them.
@@ -99,6 +99,26 @@ export const textChoicesInput = z.object({
   offGroups: z.array(z.enum(NUMBER_GROUPS)).max(NUMBER_GROUPS.length),
   offCategories: z.array(z.enum(TEXT_CATEGORIES)).max(TEXT_CATEGORIES.length),
 })
+
+/** Someone telling us about a text. No text means they couldn't find it. */
+export const reportInput = z.object({
+  messageId: z.number().int().positive().nullable().default(null),
+  reason: z.enum(Object.keys(REPORT_REASONS) as [ReportReason, ...ReportReason[]], { error: 'Choose what was wrong.' }),
+  note: optional('What happened', 1000),
+})
+
+/** What the site's owner pauses or turns back on. */
+export const pauseInput = z.intersection(
+  z.object({ paused: z.boolean() }),
+  z.discriminatedUnion('what', [
+    z.object({ what: z.literal('everything') }),
+    z.object({ what: z.literal('number'), group: z.enum(NUMBER_GROUPS) }),
+    z.object({ what: z.literal('ward'), wardId: id('Ward') }),
+    z.object({ what: z.literal('leader'), wardId: id('Ward'), userId: id('Leader') }),
+  ]),
+)
+export type PauseInput = z.infer<typeof pauseInput>
+export const reportDoneInput = z.object({ done: z.boolean() })
 
 const smsName = required('Name in texts', 20)
 /** A ward asking to text, or for another name in its texts. */

@@ -2,7 +2,8 @@ import { and, asc, eq, exists, gte, isNotNull, lte, sql } from 'drizzle-orm'
 import { canSendList, nextRepeat, retriesSince, senderOf, whoGetsRepeat } from '../shared/outreach.ts'
 import { addDays, wardToday } from '../shared/time.ts'
 import { db } from './db.ts'
-import { chosenMembers, directoryOf, isWaiting, sendBatch } from './outreach.ts'
+import { chosenMembers, directoryOf, isWaiting, sendBatch, whyListHeld } from './outreach.ts'
+import { whyPaused } from './pauses.ts'
 import { ownTypes } from './presidency.ts'
 import { openTimesFor } from './schedule.ts'
 import { appointmentTypes, outreach, outreachRecipients, outreachRepeats, wards } from './schema.ts'
@@ -37,6 +38,7 @@ async function makeList(ward: Ward, repeat: Repeat) {
   const isLate = repeat.nextOn < addDays(wardToday(), -LATE_DAYS)
   if (!isLate && (!mayGo({ kind: 'list', ...repeat }) || !(await hasTimes(ward, repeat)))) return false
   const sender = senderOf(repeat)
+  if (!isLate && (await whyPaused({ ward, group: sender.group, leaders: [repeat.createdBy] }))) return false
   const { people, groups } = await directoryOf(ward, repeat.organization, [sender.group])
   const chosen = isLate ? [] : whoGetsRepeat(people, groups, repeat.rule, repeat.typeId, sender).map((p) => p.id)
   const members = chosenMembers(ward, repeat.organization, chosen)
@@ -81,9 +83,10 @@ async function sendWaiting(stopAt: number) {
   let left = 0
   for (const { list, ward } of rows) {
     if (textingMode(ward) === 'off' || !mayGo({ kind: 'list', ...list })) continue
+    if (await whyListHeld(ward, list)) continue
     let waiting = 1
     let trouble = false
-    while (waiting > 0 && !trouble && Date.now() < stopAt && canSendList()) ({ waiting, trouble } = await sendBatch(ward, list))
+    while (waiting > 0 && !trouble && Date.now() < stopAt && canSendList() && !(await whyListHeld(ward, list))) ({ waiting, trouble } = await sendBatch(ward, list))
     if (waiting > 0) left++
   }
   return left

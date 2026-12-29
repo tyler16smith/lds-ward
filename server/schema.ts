@@ -21,7 +21,7 @@ import { VACANT, type Area } from '../shared/callings.ts'
 import type { SurveyPayload } from '../shared/inputs.ts'
 import type { RepeatRule, SkipReason } from '../shared/outreach.ts'
 import type { TemplateKey } from '../shared/templates.ts'
-import type { Gender, NumberGroup, Organization, TextCategory, TextStatus } from '../shared/texting.ts'
+import type { Gender, NumberGroup, ReportReason, Organization, TextCategory, TextStatus } from '../shared/texting.ts'
 
 // Change a table here, then run `npm run db:generate` and commit the migration.
 // Never edit a migration that has already been merged.
@@ -39,6 +39,8 @@ export const wards = pgTable(
     smsName: text('sms_name'),
     // A name its leaders asked for. Also how a ward asks for texting.
     smsNameWanted: text('sms_name_wanted'),
+    // Tyler paused its texts then. Unlike turning texting off, texts that are waiting go out later. See server/pauses.ts.
+    textsPausedAt: timestamp('texts_paused_at', { withTimezone: true }),
     // Whether the front page shows it. A ward that signed itself up isn't, because anyone could make up a name.
     listed: boolean('listed').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -436,6 +438,8 @@ export const portalUsers = pgTable('portal_users', {
   alertWaiting: boolean('alert_waiting').notNull().default(false),
   // When their calling ended. They can't sign in after that, unless the bishopric lets them back in.
   releasedAt: timestamp('released_at', { withTimezone: true }),
+  // Tyler paused what they send then.
+  textsPausedAt: timestamp('texts_paused_at', { withTimezone: true }),
   // From Twilio. Not used. Drop it in a later deploy.
   alertSid: text('alert_sid'),
 }, (table) => [uniqueIndex('portal_users_ward').on(table.wardId, table.id)])
@@ -787,6 +791,30 @@ export const outreachRecipients = pgTable(
     uniqueIndex('outreach_recipients_once').on(table.outreachId, table.memberId),
     index('outreach_recipients_member_id_idx').on(table.memberId),
   ],
+)
+
+/** What Tyler paused for every ward: everything, or one of the four numbers. A ward or a leader has it on their own row. */
+export const textPauses = pgTable('text_pauses', {
+  what: text('what').$type<'everything' | NumberGroup>().primaryKey(),
+  at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+/** Someone told us about a text they shouldn't have gotten. Only the site's owner reads these, never the ward. */
+export const textReports = pgTable(
+  'text_reports',
+  {
+    id: serial('id').primaryKey(),
+    wardId: wardId(),
+    mobile: text('mobile').notNull(),
+    // Empty if they didn't say which, or it has been deleted since.
+    messageId: integer('message_id').references(() => textMessages.id, { onDelete: 'set null' }),
+    reason: text('reason').$type<ReportReason>().notNull(),
+    note: text('note'),
+    at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+    // When Tyler was finished with it.
+    doneAt: timestamp('done_at', { withTimezone: true }),
+  },
+  (table) => [index('text_reports_at_idx').on(table.at)],
 )
 
 /** Short addresses for texts, like /s/3fK9xQ2mLp7. Each opens one ward page until it expires. Deleting one turns it off. */

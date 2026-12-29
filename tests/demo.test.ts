@@ -113,3 +113,12 @@ it('repeats on the date chosen, and can change it', async () => {
   await call('PUT /api/portal/outreach/repeats/:id', { id, body: { ...repeat, body, typeId: 1, months: 1, week: 1, nextOn: '2027-05-02', was: nextOn } })
   expect(await saved()).toMatchObject({ months: 1, week: 1, nextOn: '2027-05-02', afterNext: '2027-06-06' })
 })
+
+it('stops a list’s links when a leader turns them off', async () => {
+  const { call, people, send, token } = start()
+  const id = await send((await people()).people.map((p) => p.id))
+  await call('GET /api/invite/:token', { token: token() })
+  await call('DELETE /api/portal/outreach/:id/links', { id })
+  await expect(call('GET /api/invite/:token', { token: token() })).rejects.toMatchObject({ status: 404 })
+  expect((await call('GET /api/portal/outreach/:id', { id })).linksOff).toBe(true)
+})

@@ -58,6 +58,8 @@ It prints a temporary password for the ward's first leader, who fills in the res
 
 A ward can text once the site's owner approves it. Its leaders ask under **Settings**, and the owner answers under **Wards that text** in the portal.
 
+Under **Texting safety**, the owner can pause all texts, one number, one ward or one leader, see how each ward's last 24 hours went, and read what members report. A leader can send 600 texts in 24 hours, and a ward 1,500, not counting automatic ones.
+
 Addresses from before there were several wards, like `/calendar`, go to the 172nd.
 
 ## Changing the database
@@ -129,6 +131,7 @@ Turn it on only after the site is on Cloudflare, because Vercel doesn't run the 
 | `BIRD_WEBHOOK_SECRET` | From the webhook in Bird. Starts with `whsec_`. |
 | `LIVE_SMS_ENABLED` | `off`, `test` (only the test numbers get texts) or `on` (everyone). Anything else means off. |
 | `FREEFORM_SMS_ENABLED` | Leave it empty to let leaders write their own words. `off` allows only the ready-made messages. |
+| `SITE_OWNER_MOBILE` | The site owner's phone. It gets a text when a member reports one, or when many of a ward's texts fail or many people stop. |
 | `TEXTING_TEST_NUMBERS` | The numbers `test` allows, separated by commas |
 | `CRON_SECRET` | Only on Vercel: any random text of 16 characters or more. It sends it with the daily jobs. |
 
@@ -136,7 +139,7 @@ Only the real site can text everyone. While it says `test`, it refuses every oth
 
 The jobs, in `worker/index.ts`:
 
-- **Every 10 minutes** it sends reminders and anything Bird was too busy for. It isn't every minute because each run wakes the database, which costs money while it's awake. A reminder can be up to 10 minutes late. While texting is off, it does nothing.
+- **Every 10 minutes** it sends reminders and anything Bird was too busy for, and looks for wards whose texts are failing or being stopped. It isn't every minute because each run wakes the database, which costs money while it's awake. A reminder can be up to 10 minutes late. While texting is off, it does nothing.
 - **Daily** it adds missing reminders, syncs leaders' calendars, and deletes old texts and notes.
 - **Around noon in Utah** it sends lists that repeat, because lists only go out between 9 AM and 8 PM. Running it by hand really sends any that are due.
 

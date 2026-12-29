@@ -232,10 +232,12 @@ Ward
 
 ## Phase 6: Safety controls
 
-- Limits for each ward and each leader.
-- Tyler can pause one leader, one ward, one number or everything.
-- Track opt-outs and failures by ward, and alert Tyler to spikes.
-- Members can report a message.
+Built. `CLAUDE.md` has the rules that came out of it.
+
+- Limits for each ward and each leader: 1,500 and 600 texts in 24 hours (`DAY_LIMITS`). Automatic texts don't count.
+- Tyler can pause one leader, one ward, one number or everything. Waiting texts are held, and go once it ends if they aren't too late.
+- Track opt-outs and failures by ward, and alert Tyler to spikes: at least 10 failures that are 20% of a day's texts, or 5 people who stopped that are 3% of those texted.
+- Members can report a message. Only Tyler sees it.
 
 **Done when** each pause stops waiting texts as well as new ones.
 

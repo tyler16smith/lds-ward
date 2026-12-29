@@ -20,6 +20,7 @@ import {
   MessageSquareLock,
   Send,
   Settings,
+  ShieldAlert,
   Smile,
   Sparkles,
   Users,
@@ -90,6 +91,7 @@ export type PortalSlug =
   | 'schedules'
   | 'settings'
   | 'signups'
+  | 'text-safety'
   | 'text-wards'
 
 /**
@@ -141,6 +143,7 @@ const leaderGroups: { title?: string; items: LeaderItem[] }[] = [
     items: [
       portal('settings', 'Site settings', Settings, 'settings'),
       portal('text-wards', 'Wards that text', MessageSquareLock, 'text_wards'),
+      portal('text-safety', 'Texting safety', ShieldAlert, 'text_wards'),
       portal('accounts', 'Portal accounts', KeyRound, 'accounts'),
       { ...portal('my-alerts', 'Your text alerts', BellRing, 'messages'), texting: true },
       portal('my-calendar', 'Your calendar', CalendarSync, 'appointments'),

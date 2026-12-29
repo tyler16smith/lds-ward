@@ -14,10 +14,10 @@ import InvitePage from './pages/InvitePage'
 import NotFoundPage from './pages/NotFoundPage'
 import PhotosPage from './pages/PhotosPage'
 import SundayPage from './pages/SundayPage'
-import TextsPage from './pages/TextsPage'
 import WelcomePage from './pages/WelcomePage'
 
 // These use drop-downs, which are a big download, so the rest of the site doesn't wait for them.
+const TextsPage = lazyPage(() => import('./pages/TextsPage'))
 const CalendarPage = lazyPage(() => import('./pages/CalendarPage'))
 const DateNightPage = lazyPage(() => import('./pages/DateNightPage'))
 const RidesPage = lazyPage(() => import('./pages/RidesPage'))

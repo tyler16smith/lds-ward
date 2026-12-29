@@ -24,6 +24,7 @@ import { pushAppointments } from './calendars.ts'
 import { db, rowsOf } from './db.ts'
 import { stage } from './host.ts'
 import { shortLink } from './links.ts'
+import { notPaused, whyHeld, whyPaused } from './pauses.ts'
 import { limit, type Limit } from './rate-limit.ts'
 import { appointments, leaders, members, portalUsers, textMessages, textStops, textThreads, wards } from './schema.ts'
 import { wardsOf, whyNotSignedUp } from './signups.ts'
@@ -191,6 +192,13 @@ const MOST_TRIES = 5
 
 type Saved = { id: number; tries: number; ward: Pick<Ward, 'id'>; group: NumberGroup; mobile: string; body: string }
 
+/** Lets a text that was claimed wait again, because it was just paused. It goes when that ends. */
+const putBack = (id: number) =>
+  db
+    .update(textMessages)
+    .set({ status: 'waiting', claimedAt: null, sendAt: sql`COALESCE(${textMessages.sendAt}, now())` })
+    .where(and(isText(id), eq(textMessages.status, 'queued'), isNull(textMessages.providerId)))
+
 /** Hands a saved text to Bird and records what happened. It has to be claimed first: its status is "queued". */
 async function deliver({ id, tries, ward, group, mobile, body }: Saved): Promise<TextStatus> {
   if (!isReal(mobile)) {
@@ -200,6 +208,11 @@ async function deliver({ id, tries, ward, group, mobile, body }: Saved): Promise
   const sent = await sendSms({ ward, group, to: mobile, body, key: `${nameOf(id)}-${tries}`, about: nameOf(id) })
   if (sent.answer === 'accepted') {
     return (await moveForward(isText(id), { status: 'queued', providerId: sent.id }))?.status ?? 'unknown'
+  }
+  // Paused a moment ago. It waits, like the others.
+  if (sent.answer === 'refused' && sent.error === 'paused') {
+    await putBack(id)
+    return 'waiting'
   }
   console.error(`Text ${id} not accepted: ${sent.answer === 'refused' ? sent.error : sent.answer}`)
   if (sent.answer === 'refused' || (sent.answer === 'later' && tries + 1 >= MOST_TRIES)) {
@@ -305,7 +318,8 @@ export async function whyNotNow(ward: Ward, mobile: string, group: NumberGroup, 
 
 /**
  * Sends one text now. Returns null if it can't: they haven't signed up, turned these off or replied STOP, the ward
- * can't text, leaders can't write their own words right now, or this person's text for a list was already saved.
+ * can't text, it's paused, a leader sent too many today, leaders can't write their own words right now, or this
+ * person's text for a list was already saved.
  */
 export async function sendText({
   ward,
@@ -335,6 +349,8 @@ export async function sendText({
 }) {
   const from = group ?? numberFor(about.organization)
   if (!mayGo(about) || (await whyNotNow(ward, mobile, from, about.category))) return null
+  const sending = { ward, group: from, leaders: [about.authorId] }
+  if (await (about.kind === 'automatic' ? whyPaused(sending) : whyHeld(sending, about.authorId))) return null
   const threadId = await openThread(ward, mobile, from)
   // Only a leader's own words are signed.
   const author = about.kind === 'automatic' || about.edited === false ? null : await authorName(ward, about.authorId)
@@ -363,7 +379,7 @@ async function claimDue() {
     UPDATE text_messages SET status = 'queued', claimed_at = now()
     WHERE id IN (
       SELECT id FROM text_messages WHERE status = 'waiting' AND send_at <= ${new Date().toISOString()}::timestamptz
-        ${canSendList() ? sql`` : sql`AND kind <> 'list'`}
+        AND ${notPaused} ${canSendList() ? sql`` : sql`AND kind <> 'list'`}
       ORDER BY send_at, id LIMIT ${BATCH} FOR UPDATE SKIP LOCKED
     )
     RETURNING id
@@ -391,6 +407,10 @@ async function sendClaimed(id: number) {
   const group = text.numberGroup ?? numberFor(text.organization)
   const late = sendAt !== null && Date.now() - sendAt.getTime() > LATEST[reminder ?? 'other']
   const pointless = reminder !== null && (!appointment?.startsAt || appointment.status !== 'booked' || !appointment.textsOk || appointment.startsAt <= new Date())
+  if (await whyPaused({ ward, group, leaders: [text.authorId] })) {
+    await putBack(id)
+    return false
+  }
   const why = mayGo(text) ? await whyNotNow(ward, mobile, group, text.category) : 'stopped'
   const stop = why === 'opted_out' ? OPTED_OUT : (why ?? (late || pointless ? 'too_late' : null))
   if (stop) {
@@ -398,8 +418,7 @@ async function sendClaimed(id: number) {
     await moveForward(isText(id), reminder ? { status: 'cancelled' } : { status: 'failed', error: stop })
     return false
   }
-  await deliver({ id, tries, ward, group, mobile, body })
-  return true
+  return (await deliver({ id, tries, ward, group, mobile, body })) !== 'waiting'
 }
 
 /** Sends every text that's due. Safe to run twice at once. */

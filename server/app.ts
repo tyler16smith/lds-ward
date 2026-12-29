@@ -10,6 +10,7 @@ import { registerOutreachRoutes } from './routes/outreach.ts'
 import { registerCallingRoutes } from './routes/callings.ts'
 import { registerPortalRoutes } from './routes/portal.ts'
 import { registerPublicRoutes } from './routes/public.ts'
+import { registerSafetyRoutes } from './routes/safety.ts'
 import { registerScheduleRoutes } from './routes/schedules.ts'
 import { registerServiceRoutes } from './routes/services.ts'
 import { registerTextRoutes } from './routes/texts.ts'
@@ -52,4 +53,5 @@ registerLinkRoutes(app)
 registerMessageRoutes(app)
 registerOutreachRoutes(app)
 registerTextRoutes(app)
+registerSafetyRoutes(app)
 registerServiceRoutes(app)

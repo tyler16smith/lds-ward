@@ -3,6 +3,7 @@ import { fillIn, hasBooked, hasLink, INVITE_DAYS, sameName, senderOf, type Outco
 import { isBadNumber, numbersOf, toMobile, whyNoText, type NumberGroup, type TextCategory, type TextStatus } from '../shared/texting.ts'
 import type { Recipient } from '../shared/contract.ts'
 import { db, rowsOf } from './db.ts'
+import { whyHeld } from './pauses.ts'
 import { ownAppointments, type Presidency } from './presidency.ts'
 import {
   appointments,
@@ -244,6 +245,10 @@ async function textRecipient(ward: Ward, list: List, id: number) {
   if (status !== null) return void (await setRecipients([id], { status: 'done' }))
   // Their text was already saved, or they turned these off, or replied STOP in the last moment.
   const [saved] = await db.select({ id: textMessages.id }).from(textMessages).where(eq(textMessages.recipientId, id))
+  // Paused partway, or too many for one day. They stay on the list for later.
+  if (!saved && (await whyHeld({ ward, group, leaders: [list.createdBy] }, list.createdBy))) {
+    return void (await setRecipients([id], { status: 'queued', claimedAt: null }))
+  }
   const why = saved ? null : await whyNotNow(ward, person.mobile, group, category)
   await setRecipients([id], saved ? { status: 'done' } : { status: 'skipped', skipReason: why === 'stopped' || !why ? 'opted_out' : why })
 }
@@ -260,11 +265,15 @@ async function isTrouble(ids: number[]) {
   )
 }
 
+/** Why nobody on a list can be texted right now, or null: it's paused, or whoever wrote it sent too many today. */
+export const whyListHeld = (ward: Ward, list: Pick<List, 'createdBy' | 'typeId' | 'organization' | 'category'>, sender?: number) =>
+  whyHeld({ ward, group: senderOf(list).group, leaders: [list.createdBy, sender] }, list.createdBy)
+
 /** Texts the next people on a list. Stops early if Bird isn't working, so one outage doesn't spoil the whole list. */
 export async function sendBatch(ward: Ward, list: List) {
   const ids = await claim(ward, list.id)
   let trouble = false
-  while (ids.length > 0 && !trouble) {
+  while (ids.length > 0 && !trouble && !(await whyListHeld(ward, list))) {
     const group = ids.splice(0, TOGETHER)
     const results = await Promise.allSettled(group.map((id) => textRecipient(ward, list, id)))
     for (const r of results) {

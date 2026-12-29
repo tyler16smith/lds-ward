@@ -5,7 +5,7 @@ import type * as inputs from './inputs.ts'
 import type { Person, Result, SkipReason } from './outreach.ts'
 import type { Role } from './permissions.ts'
 import type { OpenTime } from './schedule.ts'
-import type { NoTextReason, NumberGroup, TextingMode, TurnedOff } from './texting.ts'
+import type { NoTextReason, NumberGroup, ReportReason, TextingMode, TextStats, TurnedOff } from './texting.ts'
 
 /**
  * Every API endpoint: what it takes and what it returns.
@@ -169,6 +169,8 @@ export type TextsMe = TurnedOff & {
   stopped: { group: NumberGroup; number: string | null }[]
   /** Whether there are numbers to save. */
   contacts: boolean
+  /** This ward's latest texts to them, to report one. Never the words, in case the phone has a new owner. */
+  recent: { id: number; group: NumberGroup; at: Date }[]
 }
 
 type LeaderSummary = Pick<Leader, 'id' | 'name' | 'calling'>
@@ -257,6 +259,8 @@ export type Api = Contract<{
   'POST /api/texts/stop': { res: Ok }
   /** This ward only. */
   'POST /api/texts/leave': { res: Ok }
+  /** Tells the site's owner about a text. The ward's leaders don't hear of it. */
+  'POST /api/texts/report': { body: Input<typeof inputs.reportInput>; res: Ok }
   /** Forgets the phone in this browser. */
   'POST /api/texts/signout': { res: Ok }
   'POST /api/survey': { body: FormData; res: Ok }
@@ -506,6 +510,39 @@ export type Api = Contract<{
     }[]
   }
   'PUT /api/portal/text-wards/:id': { body: Input<typeof inputs.approveTextingInput>; res: Ok }
+
+  // Also only the site's owner, and about every ward.
+  'GET /api/portal/text-safety': {
+    res: {
+      /** What's paused for every ward. */
+      everything: boolean
+      groups: NumberGroup[]
+      /** Wards that can text, and their last 24 hours. */
+      wards: (TextStats & {
+        id: number
+        name: string
+        /** What's unusual. */
+        spikes: ('failed' | 'stopped')[]
+        paused: boolean
+        /** Everyone who can send its texts. */
+        leaders: { id: number; name: string; sent: number; paused: boolean }[]
+      })[]
+      /** Open ones first, then those finished in the last 30 days. */
+      reports: {
+        id: number
+        wardName: string
+        reason: ReportReason
+        note: string | null
+        at: Date
+        done: boolean
+        text: { body: string; group: NumberGroup | null; at: Date | null } | null
+        /** Whoever sent it, if a leader did. */
+        leader: { id: number; wardId: number; name: string } | null
+      }[]
+    }
+  }
+  'PUT /api/portal/text-pauses': { body: Input<typeof inputs.pauseInput>; res: Ok }
+  'PUT /api/portal/text-reports/:id': { body: Input<typeof inputs.reportDoneInput>; res: Ok }
 
   'PUT /api/portal/settings': { body: Partial<Input<typeof inputs.settingsInput>>; res: Ok }
 

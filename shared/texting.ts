@@ -118,6 +118,8 @@ export const NO_TEXT_REASONS = {
   turned_off: 'Turned these texts off',
   /** The real site is in test mode, and this isn't a test number. */
   testing: 'Not a test number',
+  /** The site's owner paused texts from this ward, number or leader. */
+  paused: 'Texts are paused for now',
 } as const
 export type NoTextReason = keyof typeof NO_TEXT_REASONS
 
@@ -394,3 +396,42 @@ export function remindersFor(startsAt: Date, now = new Date()): Reminder[] {
   ]
   return all.filter(({ sendAt }) => sendAt.getTime() - now.getTime() >= SOONEST)
 }
+
+// Keeping texts safe
+
+/** The most texts leaders can send in 24 hours. Reminders and confirmations don't count, so a big list never stops one. */
+export const DAY_LIMITS = { leader: 600, ward: 1500 }
+
+/** Why someone reports a text. */
+export const REPORT_REASONS = {
+  unwanted: 'I didn’t ask for it',
+  unkind: 'It was unkind or inappropriate',
+  private: 'It shared something private',
+  selling: 'It was selling something, or political',
+  other: 'Something else',
+} as const
+export type ReportReason = keyof typeof REPORT_REASONS
+
+/** How a ward's texts went in the last 24 hours. */
+export type TextStats = {
+  sent: number
+  /** How many phones they went to. */
+  phones: number
+  failed: number
+  /** How many people replied STOP or left. */
+  stopped: number
+}
+
+/** What's unusual about a ward's day. A few of either is normal, so it takes both a number and a share. */
+export const spikesIn = ({ sent, phones, failed, stopped }: TextStats) => [
+  ...(failed >= 10 && failed >= sent * 0.2 ? (['failed'] as const) : []),
+  ...(stopped >= 5 && stopped >= phones * 0.03 ? (['stopped'] as const) : []),
+]
+
+/** Tells the site's owner that something needs a look. It never says who, or quotes a text. */
+export const ownerText = (about: 'failed' | 'stopped' | 'report', smsName: string, link: string) =>
+  `${{
+    failed: `Many texts from ${smsName} are failing.`,
+    stopped: `Many people stopped texts from ${smsName}.`,
+    report: `Someone reported a text from ${smsName}.`,
+  }[about]} See: ${link}`

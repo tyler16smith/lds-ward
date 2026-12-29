@@ -77,6 +77,10 @@ export function PrivacyPage() {
           and the same leaders can open them here until then. We delete texts after 12 months.
         </p>
         <p>
+          You can report a text on the Texts page. {RUN_BY} sees that text, who sent it and what you write, and your ward’s
+          leaders don’t. We delete reports after 12 months.
+        </p>
+        <p>
           Your number and your agreement to get texts are only used for ward messages. They’re never sold, or shared with
           anyone for marketing.
         </p>

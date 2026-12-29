@@ -6,6 +6,7 @@ import { deleteOldPhones } from './phones.ts'
 import { purgeLimits } from './rate-limit.ts'
 import { appointments, outreach, sessions, textMessages, textThreads } from './schema.ts'
 import { deleteOldHeld } from './routing.ts'
+import { deleteOldReports } from './safety.ts'
 import { giveUpOnQueued, scheduleMissingReminders } from './texting.ts'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -56,6 +57,7 @@ const steps = {
   phonesForgotten: deleteOldPhones,
   heldTextsDeleted: deleteOldHeld,
   linksDeleted: deleteOldLinks,
+  reportsDeleted: deleteOldReports,
   calendarsSynced: syncCalendars,
 }
 

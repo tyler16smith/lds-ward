@@ -22,6 +22,7 @@ const blockedWhy: Record<NoTextReason, string> = {
   turned_off: 'They turned off direct messages from your group.',
   no_number: 'We don’t have a number for them.',
   unreadable: 'Their number can’t be read. It has to be fixed under Members.',
+  paused: 'Texts are paused for now. The person who runs this site can turn them back on.',
   testing: 'Texting is still being tested, and this isn’t one of the test numbers.',
 }
 

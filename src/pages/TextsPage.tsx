@@ -7,13 +7,17 @@ import {
   NUMBER_GROUPS,
   NUMBER_LABELS,
   NUMBER_NOTES,
+  REPORT_REASONS,
+  type ReportReason,
   TEXT_CATEGORIES,
   textConsent,
   WHO_READS,
 } from '../../shared/texting.ts'
 import { contactsPath } from '../../shared/wards.ts'
-import { ActionButton, ArrowLink, Button, ButtonLink, Card, Checkbox, ConfirmButton, Form, Load, Notice, Page, SkeletonBox, SkeletonText, Switch, TextField } from '../components/ui'
+import { ActionButton, ArrowLink, Button, ButtonLink, Card, Checkbox, ConfirmButton, Form, Load, Notice, Page, PanelButton, SkeletonBox, SkeletonText, Switch, TextArea, TextField } from '../components/ui'
+import { Select } from '../components/ui/dropdowns'
 import { api, type Response } from '../lib/api'
+import { formatInstant } from '../lib/dates'
 import { read } from '../lib/forms'
 import { useSiteRequest } from '../lib/site'
 import { useApi } from '../lib/useApi'
@@ -192,6 +196,54 @@ function Stopped({ me }: { me: Me }) {
   )
 }
 
+const NOT_LISTED = 'none'
+
+/** Goes to the site's owner, not the ward, because it can be about a leader. */
+function ReportForm({ me, onDone }: { me: Me; onDone: () => void }) {
+  return (
+    <Form
+      submitLabel="Send report"
+      busyLabel="Sending…"
+      onSave={async (form) => {
+        const { text, choice } = read(form)
+        const messageId = text('text') === NOT_LISTED ? null : Number(text('text'))
+        await api('POST /api/texts/report', { body: { messageId, reason: choice<ReportReason>('reason'), note: text('note') } })
+        onDone()
+      }}
+    >
+      <p>This goes to the person who runs this site. They’ll see the text and what you write here. Your ward’s leaders won’t.</p>
+      <Select
+        label="Which text"
+        name="text"
+        options={[
+          ...me.recent.map(({ id, group, at }) => ({ value: String(id), label: `${NUMBER_LABELS[group]}, ${formatInstant(at)}` })),
+          { value: NOT_LISTED, label: 'It isn’t listed' },
+        ]}
+      />
+      <Select
+        label="What was wrong"
+        name="reason"
+        options={Object.entries(REPORT_REASONS).map(([value, label]) => ({ value, label }))}
+      />
+      <TextArea label="What happened" name="note" maxLength={1000} />
+    </Form>
+  )
+}
+
+function ReportText({ me }: { me: Me }) {
+  const [sent, setSent] = useState(false)
+  return (
+    <>
+      {sent && <Notice tone="success">Thank you. We got your report.</Notice>}
+      <div className="-ml-3">
+        <PanelButton variant="ghost" label="Report a text">
+          <ReportForm me={me} onDone={() => setSent(true)} />
+        </PanelButton>
+      </div>
+    </>
+  )
+}
+
 function TextsSkeleton() {
   return <SkeletonBox className="h-56 w-full rounded-card" />
 }
@@ -218,6 +270,7 @@ export default function TextsPage() {
                   ) : (
                     <AgreeForm me={me} wardName={wardName} onDone={reload} />
                   ))}
+                <ReportText me={me} />
                 <div>
                   <p className="text-sm text-muted">Signed in with {me.phone}.</p>
                   <div className="-ml-3 flex flex-wrap items-center gap-2">

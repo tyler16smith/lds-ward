@@ -8,6 +8,7 @@ import { isTurnedOff, NO_TEXT_REASONS, readerOf, whyNoReply, type NumberGroup } 
 import { callingsByMember } from '../callings.ts'
 import { db } from '../db.ts'
 import { conflict, notFound, only, unavailable } from '../http.ts'
+import { whyHeld, whyPaused } from '../pauses.ts'
 import type { Presidency } from '../presidency.ts'
 import { leaderRoute } from '../route.ts'
 import { myAlerts, saveAlerts, settleAlerts, turnOffAlerts } from '../alerts.ts'
@@ -241,7 +242,8 @@ export function registerMessageRoutes(app: Hono) {
   leaderRoute(app, 'GET /api/portal/messages/:id', 'messages', {}, async ({ id, user, ward }) => {
     const presidency = presidencyOf(user.role)
     const { agreed, optedOut, textedUs, turnedOff, ...thread } = await threadById(ward, id, presidency)
-    const [member, leaders] = await Promise.all([
+    const [paused, member, leaders] = await Promise.all([
+      whyPaused({ ward, group: thread.group, leaders: [user.id] }),
       // A presidency gets a name and number. Emails, callings and apartments are for those who manage members.
       presidency ? null : memberDetails(ward, thread.memberId),
       whoCanOpen(ward, thread.group),
@@ -265,7 +267,7 @@ export function registerMessageRoutes(app: Hono) {
       .where(inWard(textMessages, ward, eq(textMessages.threadId, id), wasKept))
       .orderBy(desc(at), desc(textMessages.id))
       .limit(MOST_MESSAGES)
-    return { ...thread, freeform: freeformAllowed(), member, leaders, messages: messages.reverse(), blocked: whyNoReply({ agreed, optedOut, textedUs, turnedOff }) ?? whyNotInTest(ward, thread.mobile) }
+    return { ...thread, freeform: freeformAllowed(), member, leaders, messages: messages.reverse(), blocked: whyNoReply({ agreed, optedOut, textedUs, turnedOff }) ?? whyNotInTest(ward, thread.mobile) ?? (paused ? 'paused' : null) }
   })
 
   leaderRoute(app, 'POST /api/portal/messages/:id', 'messages', { input: replyInput }, async ({ id, body, user, ward }) => {
@@ -276,6 +278,8 @@ export function registerMessageRoutes(app: Hono) {
     checkWords(ward, body.body, { group: thread.group, author: user.name })
     const blocked = whyNoReply(thread) ?? whyNotInTest(ward, thread.mobile)
     if (blocked) throw conflict(`You can’t text them: ${NO_TEXT_REASONS[blocked]}.`)
+    const held = await whyHeld({ ward, group: thread.group, leaders: [user.id] }, user.id)
+    if (held) throw conflict(held)
     // If Bird refuses it, the conversation shows it wasn't sent and why.
     const status = await sendText({
       ward,

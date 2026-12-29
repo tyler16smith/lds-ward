@@ -53,6 +53,7 @@ describe('who can call what', () => {
       'POST /api/texts/agree',
       'POST /api/texts/code',
       'POST /api/texts/leave',
+      'POST /api/texts/report',
       'POST /api/texts/signout',
       'POST /api/texts/stop',
       'POST /api/texts/verify',

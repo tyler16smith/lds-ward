@@ -16,7 +16,9 @@ import {
   recipientsOf,
   sendBatch,
   waitingCounts,
+  whyListHeld,
 } from '../outreach.ts'
+import { whyHeld } from '../pauses.ts'
 import { ownTypes, type Presidency } from '../presidency.ts'
 import { linkStart, shortLink } from '../links.ts'
 import { dateAfter } from '../repeats.ts'
@@ -186,6 +188,8 @@ export function registerOutreachRoutes(app: Hono) {
     const presidency = presidencyOf(user.role)
     if (body.typeId) await typeById(ward, body.typeId, presidency)
     const message = await prepare(ward, presidency, body, user.name)
+    const held = await whyHeld({ ward, group: senderOf({ ...message, organization: presidency }).group, leaders: [user.id] }, user.id, body.memberIds.length)
+    if (held) throw conflict(held)
     const { repeat } = body
     if (repeat && (body.eventId || body.date)) throw badRequest(ONCE)
     if (repeat?.notBooked) await typeById(ward, repeat.notBooked, presidency)
@@ -244,6 +248,9 @@ export function registerOutreachRoutes(app: Hono) {
     const { page, typeId, body: words, ...used } = await prepare(ward, presidency, body, user.name)
     const path = type ? `/appt?type=${type.slug}` : page
     const link = path && hasLink(words) ? await shortLink(ward, path) : undefined
+    const group = numberForList(presidency, typeId)
+    const held = await whyHeld({ ward, group, leaders: [user.id] }, user.id)
+    if (held) throw conflict(held)
     const status = await sendText({
       ward,
       mobile,
@@ -252,7 +259,7 @@ export function registerOutreachRoutes(app: Hono) {
       ...used,
       authorId: user.id,
       organization: presidency,
-      group: numberForList(presidency, typeId),
+      group,
     })
     if (status === null) throw conflict(`You can’t text them: ${NO_TEXT_REASONS.turned_off}.`)
     if (status !== 'queued' && status !== 'sent' && status !== 'delivered' && status !== 'simulated') {
@@ -266,7 +273,13 @@ export function registerOutreachRoutes(app: Hono) {
     mustBeOn(ward)
     if (!mayGo({ kind: 'list', ...list })) throw conflict(FREEFORM_OFF)
     if (!canSendList()) throw conflict(LIST_HOURS)
-    return sendBatch(ward, list)
+    const held = await whyListHeld(ward, list, user.id)
+    if (held) throw conflict(held)
+    const sent = await sendBatch(ward, list)
+    // Something was paused partway, or that was the last text for today. Say so, instead of blaming Bird.
+    const now = sent.waiting > 0 && (await whyListHeld(ward, list, user.id))
+    if (now) throw conflict(now)
+    return sent
   })
 
   // For a mistake noticed partway. Texts that already went can't be taken back.

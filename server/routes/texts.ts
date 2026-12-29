@@ -1,13 +1,15 @@
 import { asc, eq, isNotNull, or } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import { approveTextingInput, askTextingInput, phoneCodeInput, phoneInput, textChoicesInput, textsInput } from '../../shared/inputs.ts'
+import { approveTextingInput, askTextingInput, phoneCodeInput, phoneInput, reportInput, textChoicesInput, textsInput } from '../../shared/inputs.ts'
 import { formatMobile, NUMBER_GROUPS, contactName, toMobile } from '../../shared/texting.ts'
 import { contactsPath } from '../../shared/wards.ts'
+import { after } from '../after.ts'
 import { db } from '../db.ts'
 import { conflict, notFound, only, unavailable } from '../http.ts'
 import { checkCode, forgetPhone, mustHavePhone, phoneOf, sendCode } from '../phones.ts'
-import type { Limit } from '../rate-limit.ts'
+import { limit, type Limit } from '../rate-limit.ts'
 import { leaderRoute, publicRoute, rawRoute } from '../route.ts'
+import { recentTexts, report, tellOwnerOfReport } from '../safety.ts'
 import { settings, wards } from '../schema.ts'
 import { leave, otherWards, saveChoices, signUp, signupCounts, signupFor } from '../signups.ts'
 import { canText, numbersFor, textingMode } from '../sms.ts'
@@ -20,6 +22,7 @@ const ok = { ok: true } as const
 
 // Each one texts someone or guesses at a code. server/phones.ts also counts by phone.
 const CODE_LIMIT: Limit = { max: 20, minutes: 10 }
+const REPORT_LIMIT: Limit = { max: 5, minutes: 24 * 60 }
 
 /** Refuses a phone we couldn't text anyway: the ward can't, or the real site is only being tested. */
 function mustText(ward: Ward, mobile: string) {
@@ -31,11 +34,12 @@ export function registerTextRoutes(app: Hono) {
     const mobile = await phoneOf(c)
     const mode = textingMode(ward)
     if (!mobile) return { mode, me: null }
-    const [signup, others, stopped, numbers] = await Promise.all([
+    const [signup, others, stopped, numbers, recent] = await Promise.all([
       signupFor(ward, mobile),
       otherWards(ward, mobile),
       stoppedGroups(mobile),
       numbersFor(ward),
+      recentTexts(ward, mobile),
     ])
     return {
       mode,
@@ -50,6 +54,7 @@ export function registerTextRoutes(app: Hono) {
           return { group, number: number ? formatMobile(number) : null }
         }),
         contacts: numbers.length > 0,
+        recent,
       },
     }
   })
@@ -83,6 +88,13 @@ export function registerTextRoutes(app: Hono) {
   })
   publicRoute(app, 'POST /api/texts/leave', {}, async ({ c, ward }) => {
     await leave(ward, await mustHavePhone(c))
+    return ok
+  })
+  publicRoute(app, 'POST /api/texts/report', { input: reportInput }, async ({ c, body, ward }) => {
+    const mobile = await mustHavePhone(c)
+    await limit('text-report', mobile, REPORT_LIMIT)
+    if (!(await report(ward, mobile, body))) throw notFound('We couldn’t find that text.')
+    after('Telling the owner', () => tellOwnerOfReport(ward))
     return ok
   })
   publicRoute(app, 'POST /api/texts/signout', {}, async ({ c }) => {

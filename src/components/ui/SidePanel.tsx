@@ -97,6 +97,8 @@ export function SidePanel({ title, onClose, children }: { title: string; onClose
           if (dialog.hosted && e.key === 'Escape' && !e.defaultPrevented) leave()
         }}
         onClose={(e) => {
+          // A question inside, like ConfirmButton's, sends this too when it closes.
+          if (e.target !== e.currentTarget) return
           const leaving = e.currentTarget.getAnimations().map((animation) => animation.finished)
           void Promise.allSettled(leaving).then(onClose)
         }}

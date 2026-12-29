@@ -3,6 +3,7 @@ import { NUMBER_GROUPS, toMobile, type NumberGroup, type TextingMode } from '../
 import { birdKeys, sendWithBird, type Sent } from './bird.ts'
 import { db } from './db.ts'
 import { stage } from './host.ts'
+import { whyPaused } from './pauses.ts'
 import { textNumbers } from './schema.ts'
 
 /** Who may really be texted, and which number a text goes from. server/bird.ts talks to Bird. */
@@ -66,11 +67,12 @@ export async function ourNumber(number: string) {
 }
 
 /**
- * Really sends a text. This is the only way to Bird, and it checks again that the number may be texted.
+ * Really sends a text. This is the only way to Bird, and it checks again that the number may be texted and nothing is paused.
  * `key` names this one try, so asking twice sends once. `about` comes back with each update.
  */
 export async function sendSms(text: { ward: { id: number } | null; group: NumberGroup; to: string; body: string; key: string; about?: string }): Promise<Sent> {
   if (!isReal(text.to)) return { answer: 'refused', error: 'stopped' }
+  if (await whyPaused(text)) return { answer: 'refused', error: 'paused' }
   const from = await numberOf(text.ward, text.group)
   if (!from) return { answer: 'refused', error: 'no_number' }
   return sendWithBird({ ...text, from })
