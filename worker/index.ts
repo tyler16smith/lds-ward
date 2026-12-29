@@ -1,10 +1,10 @@
 import { waitUntil } from 'cloudflare:workers'
 import { app } from '../server/app.ts'
 import { dailyJob } from '../server/daily.ts'
-import { requireStage, runOn } from '../server/host.ts'
+import { appUrl, requireStage, runOn, stage } from '../server/host.ts'
 import { sendWaiting } from '../server/queue.ts'
 import { sendRepeats } from '../server/repeats.ts'
-import { isBookingLink, pageFor, redirectFrom, SECURITY_HEADERS } from '../shared/hosting.ts'
+import { isBookingLink, mainAddress, pageFor, redirectFrom, SECURITY_HEADERS } from '../shared/hosting.ts'
 
 /** What wrangler.jsonc connects. Settings and secrets are in process.env, as everywhere else. */
 type Env = {
@@ -53,6 +53,8 @@ export default {
   async fetch(request: Request, env: Env) {
     start(env)
     const url = new URL(request.url)
+    const main = stage() === 'production' ? mainAddress(url, appUrl()) : null
+    if (main) return new Response(null, { status: 308, headers: { Location: main } })
     const isApi = url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/')
     const answer = isApi ? await app.fetch(request) : await site(request, url, env)
     // Answers from files can't be changed, so this is a copy.

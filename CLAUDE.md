@@ -18,13 +18,14 @@ Work on `main`. Don't create pull requests, and don't leave work on a branch. Pu
 
 - `shared/contract.ts`: every API endpoint's types. Both sides are built against it.
 - `shared/inputs.ts`: what the API accepts (zod). `shared/permissions.ts`: roles. `shared/time.ts`: Mountain Time. `shared/schedule.ts`: works out open appointment times.
-- `server/schema.ts`: tables. `server/routes/`: endpoints. `api/index.ts`: the one Vercel function. `worker/index.ts`: the same site as a Cloudflare Worker.
+- `server/schema.ts`: tables. `server/routes/`: endpoints. `worker/index.ts`: the Cloudflare Worker, with its jobs. `api/index.ts`: the old Vercel function.
 - `src/components/ui/`: buttons, fields, forms, cards, dialogs. `src/index.css`: every color and font.
 - `src/pages/`: one file per page. `src/pages/portal/`: one file per portal section.
 
 ## Hosting
 
-- The real site is on Vercel and is moving to Cloudflare (`specs/cloudflare-and-texting.md`). Until it has, everything must work on both.
+- The real site is on Cloudflare. GitHub deploys it after each push to `main`, with the `deploy` job in `.github/workflows/check.yml`. It moved from Vercel on December 29, 2026.
+- The old copy on Vercel stays for about a week in case we have to switch back. It gets no new deploys and runs no jobs. Until its code is removed, keep `vercel.json`, `api/index.ts` and the Vercel parts of `server/host.ts` working.
 - Anything that depends on the host goes through `server/host.ts`: photos, work after the answer, the visitor's address, and `stage()`, which says whether this is the real site. Never read `VERCEL` or `VERCEL_ENV` anywhere else.
 - A Worker refuses to run without `SITE_STAGE`, because guessing wrong would turn off secure cookies and rate limits.
 - Redirects, headers and link previews are in `shared/hosting.ts`. Change `vercel.json` to match. `tests/hosting.test.ts` checks.
@@ -111,7 +112,7 @@ Work on `main`. Don't create pull requests, and don't leave work on a branch. Pu
 - Neon's HTTP driver has no transactions. When several writes must succeed together, use one SQL statement (see saving hours in `server/routes/schedules.ts`).
 - Never edit a migration that has been applied. Read generated SQL before running it, especially for drops and type changes.
 - Local work uses its own Neon project, `lds-ward-local`, with made-up people. `LOCAL_DATABASE_HOST` in `.env` is what lets scripts change it. Never set it to the real host, and never copy real data there.
-- Deploying migrates the real database: `build:deploy` in `package.json` runs `check`, then `db:migrate`, only for production. Never name a script `vercel-build`: Vercel runs that again for the API. Don't migrate it by hand.
+- Deploying migrates the real database: GitHub runs `check`, then `db:migrate`, then puts the site up. Don't migrate it by hand.
 - The old code runs on the new database for a minute, so every migration must work with both. Add a column in one deploy, and drop or rename the old one in a later deploy. Try one that changes existing rows on a Neon branch of the real database first.
 
 ## Interface

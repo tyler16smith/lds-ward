@@ -28,14 +28,17 @@
       "vars": { "SITE_STAGE": "preview" },
       "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "lds-ward-preview-photos" }]
     },
-    // The real site. It has no address and no jobs until it moves, because Vercel still runs both. To switch, take
-    // `crons` out of vercel.json, put the same times here with "*/10 * * * *" for waiting texts, and add:
-    // "routes": [{ "pattern": "ldsward.app", "custom_domain": true }]
+    // The real site. GitHub deploys it after each push to main. The Worker sends www to the main address.
     "production": {
       "name": "lds-ward",
+      "routes": [
+        { "pattern": "ldsward.app", "custom_domain": true },
+        { "pattern": "www.ldsward.app", "custom_domain": true }
+      ],
       "vars": { "SITE_STAGE": "production", "APP_URL": "https://ldsward.app", "LIVE_SMS_ENABLED": "off" },
       "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "lds-ward-photos" }],
-      "triggers": { "crons": [] },
+      // UTC. What each one does is in worker/index.ts.
+      "triggers": { "crons": ["*/10 * * * *", "0 12 * * *", "0 18 * * *"] },
       // A deploy stops if one is missing. Texting needs more, but it's off: see "Texting" in README.md.
       "secrets": {
         "required": [

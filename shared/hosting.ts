@@ -1,4 +1,4 @@
-/** Redirects and security headers, for the Worker, the dev server and `npm run preview`. vercel.json has the same ones until the site has moved. */
+/** Redirects and security headers, for the Worker, the dev server and `npm run preview`. vercel.json has the same ones until it's removed. */
 
 export const SECURITY_HEADERS: Record<string, string> = {
   'Content-Security-Policy': "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -47,6 +47,10 @@ export function redirectFrom({ pathname, search }: URL, redirects = REDIRECTS) {
   }
   return null
 }
+
+/** The real site has one address, so www and http go to it. Null when this is already it. */
+export const mainAddress = ({ origin, pathname, search }: URL, site: string | null) =>
+  site && origin !== site ? site + pathname + search : null
 
 /** Booking links hold a secret, so no other site is told the address. */
 export const isBookingLink = (pathname: string) => /^(\/[^/]+)?\/b\//.test(pathname)

@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { afterEach, expect, it, vi } from 'vitest'
 import { requireStage, runOn, secureCookies, stage } from '../server/host.ts'
 import { clientAddress } from '../server/rate-limit.ts'
-import { isBookingLink, pageFor, REDIRECTS, redirectFrom, SECURITY_HEADERS } from '../shared/hosting.ts'
+import { isBookingLink, mainAddress, pageFor, REDIRECTS, redirectFrom, SECURITY_HEADERS } from '../shared/hosting.ts'
 
 afterEach(() => vi.unstubAllEnvs())
 
@@ -16,13 +16,22 @@ it('sends old addresses to the first ward, with what follows the ?', () => {
   for (const path of ['/', '/start', '/demo', '/provo-ysa-172/calendar', '/calendar/2']) expect(at(path)).toBeNull()
 })
 
+it('sends www and http to the one main address, and leaves it alone', () => {
+  const main = (address: string) => mainAddress(new URL(address), 'https://example.org')
+  expect(main('https://www.example.org/ward/calendar?x=1')).toBe('https://example.org/ward/calendar?x=1')
+  expect(main('http://example.org/')).toBe('https://example.org/')
+  expect(main('https://www.example.org//evil.example')).toBe('https://example.org//evil.example')
+  expect(main('https://example.org/ward')).toBeNull()
+  expect(mainAddress(new URL('http://localhost:8787/'), null)).toBeNull()
+})
+
 it('gives each page the right link preview, and hides booking links from other sites', () => {
   for (const path of ['/', '/start', '/demo', '/texts', '/ended']) expect(pageFor(path)).toBe('/index.html')
   for (const path of ['/provo-ysa-172', '/provo-ysa-172/b/abc', '/nowhere']) expect(pageFor(path)).toBe('/ward.html')
   expect(['/b/abc', '/provo-ysa-172/b/abc', '/provo-ysa-172/birthdays'].map(isBookingLink)).toEqual([true, true, false])
 })
 
-// Remove with vercel.json, once the site has moved.
+// Remove with vercel.json.
 it('has the same redirects and headers on both hosts', () => {
   const vercel = JSON.parse(readFileSync('vercel.json', 'utf8'))
   expect(REDIRECTS).toEqual(vercel.redirects.map(({ source, destination }: (typeof REDIRECTS)[0]) => ({ source, destination })))
@@ -31,12 +40,12 @@ it('has the same redirects and headers on both hosts', () => {
   )
 })
 
-it('runs the daily jobs from one host at a time, and never from the test copy', () => {
+it('runs the jobs and deploys only on Cloudflare, and never runs jobs from the test copy', () => {
   const { env } = JSON.parse(readFileSync('wrangler.jsonc', 'utf8').replace(/^\s*\/\/.*$/gm, ''))
-  const vercel = (JSON.parse(readFileSync('vercel.json', 'utf8')).crons ?? []).map((job: { schedule: string }) => job.schedule)
-  const cloudflare: string[] = env.production.triggers.crons
-  expect([...vercel, ...cloudflare].sort()).toEqual(['0 12 * * *', '0 18 * * *'])
-  expect(vercel.length === 0 || cloudflare.length === 0).toBe(true)
+  const vercel = JSON.parse(readFileSync('vercel.json', 'utf8'))
+  expect(vercel.crons).toBeUndefined()
+  expect(vercel.git.deploymentEnabled).toBe(false)
+  expect(env.production.triggers.crons).toEqual(['*/10 * * * *', '0 12 * * *', '0 18 * * *'])
   expect(env.preview.triggers).toBeUndefined()
   expect(env.preview.r2_buckets[0].bucket_name).not.toBe(env.production.r2_buckets[0].bucket_name)
 })

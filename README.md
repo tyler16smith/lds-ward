@@ -68,7 +68,7 @@ Addresses from before there were several wards, like `/calendar`, go to the 172n
 2. Run `npm run db:generate -- --name what_changed` and read the SQL it writes in `drizzle/`.
 3. Run `npm run db:migrate`.
 
-4. Push to `main`. Vercel runs every check, then the new migrations on the real database, and then the site goes live. If anything fails, the site stays as it was, and a failed migration changes nothing.
+4. Push to `main`. GitHub runs every check, then the new migrations on the real database, and then the site goes live. If anything fails, the site stays as it was, and a failed migration changes nothing.
 
 For a minute, the old code runs on the new database. So a migration has to work with both: add a column in one deploy, and drop or rename the old one in a later deploy. Try one that changes existing rows on a Neon branch of the real database first, then delete the branch.
 
@@ -80,7 +80,7 @@ DATABASE_URL='postgresql://...' npm run db:migrate -- --hosted
 
 A database made before migrations existed is recognized and upgraded. That upgrade also gives existing accounts full access, asks accounts that share a password to choose a new one, and hides the phone and email of leaders who aren't on the home page.
 
-## Neon and Vercel
+## Hosting
 
 1. Create a Neon project and copy the pooled connection string.
 2. Create the tables and the first accounts. The password needs at least 12 characters.
@@ -90,24 +90,16 @@ DATABASE_URL='postgresql://...' npm run db:migrate -- --hosted
 DATABASE_URL='postgresql://...' PORTAL_ADMIN_EMAIL='...' PORTAL_ADMIN_EMAIL_2='...' PORTAL_ADMIN_PASSWORD='...' npm run db:seed
 ```
 
-3. Import this repo into Vercel and set `DATABASE_URL`. Use a separate Neon branch for the Preview environment, so previews never touch real data.
-4. In the project's Storage tab, create a **private** Blob store and connect it. Photo uploads need it.
-5. Deploy. Once the repo is connected, every push to `main` checks the code, runs new migrations and goes live.
+3. In Cloudflare, add the domain and turn on the Workers Paid plan, because checking a password takes more time than the free plan allows. Create a private R2 bucket for photos. Put your account, domain and bucket in `wrangler.jsonc`.
+4. Enter each secret listed under `production` in `wrangler.jsonc` with `npx wrangler secret put <name> --env production`. A deploy stops if one is missing. Changing `CONNECTION_ENCRYPTION_KEY` later makes leaders connect their calendars again.
+5. On GitHub, create an environment named `production` that only `main` can use. Add the secrets `DATABASE_URL` and `CLOUDFLARE_API_TOKEN` to it, and set the repository variable `CLOUDFLARE_DEPLOYS` to `on`. From then on, each push to `main` is checked, migrates the database and goes live.
 
-## Moving to Cloudflare
-
-The real site is still on Vercel. The same code also runs as a Cloudflare Worker, and `specs/cloudflare-and-texting.md` has the plan for switching.
+To try it somewhere else first:
 
 - `npm run worker` runs the built site in Cloudflare's runtime on your computer, with the database in `.env`.
 - `npm run worker:preview` runs every check, then puts a copy on the internet. It needs its own database with made-up people: `npx wrangler secret put DATABASE_URL --env preview`. It never texts anyone or changes a real calendar. Set the secret before the first deploy, because the code connects to the database as it starts.
 
-**The real site** is `production` in `wrangler.jsonc`. It has no address and no daily jobs until the switch.
-
-1. Enter each secret listed there with `npx wrangler secret put <name> --env production`. Reuse `CONNECTION_ENCRYPTION_KEY`, or leaders have to connect their calendars again. A deploy stops if one is missing.
-2. On GitHub, add `DATABASE_URL` and `CLOUDFLARE_API_TOKEN` to the `production` environment.
-3. On the day: turn off Vercel's deploys, copy the photos, move the daily jobs and the address into `wrangler.jsonc`, then set the repository variable `CLOUDFLARE_DEPLOYS` to `on`. From then on, each push to `main` is checked, migrates the database and goes live.
-
-It needs the Workers Paid plan, because checking a password takes more time than the free plan allows. Photos go in R2.
+The site was on Vercel until December 29, 2026. Its last copy there stays for about a week in case we have to switch back, with no new deploys and no jobs.
 
 ## Texting
 
@@ -116,8 +108,6 @@ Texts go through [Bird](https://bird.com). Until it's set up, the site works as 
 Every ward shares four numbers: Executive Secretary, Elders Quorum, Relief Society and Ward. The number someone texts decides who reads it. STOP to one number stops only that one, for every ward.
 
 Members sign themselves up at `/<ward>/texts`. They enter a code we text them, agree, and choose which numbers and kinds of texts they want. Nobody else can sign them up. A text goes to the ward its phone signed up in, and someone in two wards is asked which one. On your computer, the page shows the code instead of texting it.
-
-Turn it on only after the site is on Cloudflare, because Vercel doesn't run the job that sends reminders.
 
 1. In Bird, verify the business, register the brand and a 10DLC campaign, turn on texting to the United States, and buy four numbers.
 2. Add a webhook to `https://<your site>/api/bird/webhook` for every `sms.` event and `sms_suppression.created`.
@@ -133,7 +123,6 @@ Turn it on only after the site is on Cloudflare, because Vercel doesn't run the 
 | `FREEFORM_SMS_ENABLED` | Leave it empty to let leaders write their own words. `off` allows only the ready-made messages. |
 | `SITE_OWNER_MOBILE` | The site owner's phone. It gets a text when a member reports one, or when many of a ward's texts fail or many people stop. |
 | `TEXTING_TEST_NUMBERS` | The numbers `test` allows, separated by commas |
-| `CRON_SECRET` | Only on Vercel: any random text of 16 characters or more. It sends it with the daily jobs. |
 
 Only the real site can text everyone. While it says `test`, it refuses every other number and the public booking page doesn’t offer texts. Anywhere else, texts to other numbers are saved but not sent.
 
@@ -142,8 +131,6 @@ The jobs, in `worker/index.ts`:
 - **Every 10 minutes** it sends reminders and anything Bird was too busy for, and looks for wards whose texts are failing or being stopped. It isn't every minute because each run wakes the database, which costs money while it's awake. A reminder can be up to 10 minutes late. While texting is off, it does nothing.
 - **Daily** it adds missing reminders, syncs leaders' calendars, and deletes old texts and notes.
 - **Around noon in Utah** it sends lists that repeat, because lists only go out between 9 AM and 8 PM. Running it by hand really sends any that are due.
-
-On Vercel, only the last two run, at `/api/cron/daily` and `/api/cron/lists`.
 
 ## Callings
 
@@ -181,7 +168,7 @@ Leaders open **Your calendar** in the portal. First, match each account to its l
 2. Set up the consent screen as **External**. Add the scopes `calendar.app.created`, `calendar.freebusy` and `userinfo.email`.
 3. Create an OAuth client of type **Web application** with the redirect address `https://<your site>/api/calendar/google/callback`.
 4. Publish the app to **In production**. In "Testing," Google disconnects everyone after 7 days. Until Google verifies the app, leaders may see a warning screen.
-5. In Vercel, add these for **Production only**, then deploy:
+5. Add these with `npx wrangler secret put <name> --env production`:
 
 | Setting | What it is |
 | --- | --- |
@@ -192,7 +179,7 @@ Without these, **Connect** adds a test account locally, and the real site offers
 
 ## Good to know
 
-- Photos are stored in `uploads/` locally and in Vercel Blob when hosted. The limit is 4 MB, and the site shrinks large photos before sending them.
+- Photos are stored in `uploads/` locally and in Cloudflare R2 when hosted. The limit is 4 MB, and the site shrinks large photos before sending them.
 - Members book from each leader's hours under Schedules, 12 hours to 28 days ahead.
 - People who sign up for texts get a confirmation, reminders a day and an hour before, and a text if the appointment moves or is cancelled. Leaders have to tell everyone else themselves.
 - Leaders start a text from a ready-made message or write their own. Their own words are signed with their name, fit in 3 texts, and link only to this site.

@@ -21,7 +21,7 @@ jobs:
       - run: npm ci
       - run: npm run check
 
-  # Off until the repository variable CLOUDFLARE_DEPLOYS is "on". Turn Vercel's deploys off first, so only one migrates.
+  # Puts the real site on Cloudflare. Set the repository variable CLOUDFLARE_DEPLOYS to anything but "on" to stop it.
   deploy:
     needs: check
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOYS == 'on'
