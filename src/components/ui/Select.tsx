@@ -1,23 +1,45 @@
 import { Select as Base } from '@base-ui/react/select'
 import { Check, ChevronDown, type LucideIcon } from 'lucide-react'
+import { Fragment } from 'react'
 import { Field, type FieldProps } from './FieldFrame'
 import { useDropdownContainer } from './panel'
 import { dropdownClass, oneLineClass, phoneIconClass } from './styles'
 
-type Item = { value: string; label: string }
+type Item = { value: string; label: string; group?: string }
 
 /** Shared by both drop-downs below, so their choices look alike. */
 function Options({ items }: { items: Item[] }) {
+  const groups: { title?: string; items: Item[] }[] = []
+  for (const item of items) {
+    const last = groups.at(-1)
+    if (last && last.title === item.group) last.items.push(item)
+    else groups.push({ title: item.group, items: [item] })
+  }
   return (
     <Base.List>
-      {items.map((item) => (
-        <Base.Item key={item.value} value={item.value} className={`${dropdownClass.item} data-selected:bg-subtle`}>
-          <Base.ItemText className="min-w-0 flex-1">{item.label}</Base.ItemText>
-          <Base.ItemIndicator>
-            <Check aria-hidden className="size-4" />
-          </Base.ItemIndicator>
-        </Base.Item>
-      ))}
+      {groups.map(({ title, items }, i) => {
+        const choices = items.map((item) => (
+          <Base.Item key={item.value} value={item.value} className={`${dropdownClass.item} data-selected:bg-subtle`}>
+            <Base.ItemText className="min-w-0 flex-1">{item.label}</Base.ItemText>
+            <Base.ItemIndicator>
+              <Check aria-hidden className="size-4" />
+            </Base.ItemIndicator>
+          </Base.Item>
+        ))
+        return (
+          <Fragment key={title ?? i}>
+            {i > 0 && <Base.Separator className={dropdownClass.separator} />}
+            {title ? (
+              <Base.Group>
+                <Base.GroupLabel className={dropdownClass.groupTitle}>{title}</Base.GroupLabel>
+                {choices}
+              </Base.Group>
+            ) : (
+              choices
+            )}
+          </Fragment>
+        )
+      })}
     </Base.List>
   )
 }
@@ -35,7 +57,8 @@ export function Select({
   hideLabel,
 }: FieldProps & {
   name?: string
-  options: { value: string | number; label: string }[]
+  /** Ones in a row with the same `group` go under that heading. */
+  options: { value: string | number; label: string; group?: string }[]
   defaultValue?: string | number
   /** Pass value and onChange to control it. Leave both out inside a Form. */
   value?: string
@@ -44,7 +67,7 @@ export function Select({
   hideLabel?: boolean
 }) {
   const container = useDropdownContainer()
-  const items = options.map((option) => ({ value: String(option.value), label: option.label }))
+  const items = options.map((option) => ({ ...option, value: String(option.value) }))
   return (
     <Field label={label} hint={hint} className={className} required hideLabel={hideLabel}>
       {({ id, describedBy }) => (

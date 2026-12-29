@@ -160,11 +160,15 @@ export const templatesFor = (presidency: Organization | null) =>
     return label !== undefined && groups.some((g) => (presidency ? g === presidency : g === 'executive_secretary' || g === 'ward'))
   })
 
-/** The one to start from when inviting people to book a type. */
+/** The words that go with an appointment type. A type without its own gets the general ones. */
 export function templateForType(slug: string, presidency: Organization | null): TemplateKey {
   if (presidency) return slug === 'ministering' ? 'ministering_interview' : 'presidency_invite'
   return slug === 'tithing' ? 'tithing_declaration' : 'appointment_invite'
 }
+
+/** Whether a template's words are about what its link books. `slug` is the appointment type's, or null if it books nothing. */
+export const fitsType = (key: TemplateKey, slug: string | null, presidency: Organization | null) =>
+  slug === null ? templateOf(key).needs !== 'type' : templateForType(slug, presidency) === key
 
 // Where a link goes, when it isn't someone's own booking link.
 

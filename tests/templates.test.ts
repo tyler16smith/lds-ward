@@ -2,10 +2,10 @@ import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../server/app.ts'
 import { db } from '../server/db.ts'
-import { appointmentTypeLeaders, appointmentTypes, events, leaders, members, outreach, shortLinks, textMessages, wards } from '../server/schema.ts'
+import { appointmentTypeLeaders, appointmentTypes, events, leaders, members, outreach, outreachRepeats, shortLinks, textMessages, wards } from '../server/schema.ts'
 import { bookedText, cancelledText, movedText, reminderText } from '../shared/appointmentTexts.ts'
 import { fillIn, measure } from '../shared/outreach.ts'
-import { otherLinks, pageAbout, seemsAbout, TEMPLATE_KEYS, templateOf, templatesFor, type TemplateKey } from '../shared/templates.ts'
+import { fitsType, otherLinks, pageAbout, seemsAbout, TEMPLATE_KEYS, templateOf, templatesFor, type TemplateKey } from '../shared/templates.ts'
 import { NUMBER_GROUPS, signature, wholeText } from '../shared/texting.ts'
 import { addDays, sayDate, wardInstant, wardToday } from '../shared/time.ts'
 import { FIRST_WARD } from '../shared/wards.ts'
@@ -40,6 +40,17 @@ describe('templates', () => {
     ])
     // The ones about appointments go out by themselves.
     for (const who of [null, 'elders_quorum'] as const) expect(templatesFor(who)).not.toContain('appointment_reminder')
+  })
+
+  it('go only with an appointment they’re about', () => {
+    expect(fitsType('tithing_declaration', 'tithing', null)).toBe(true)
+    expect(fitsType('tithing_declaration', 'ministering', null)).toBe(false)
+    // A type a ward adds gets the general words.
+    expect(fitsType('appointment_invite', 'something_new', null)).toBe(true)
+    expect(fitsType('presidency_invite', 'something_new', 'relief_society')).toBe(true)
+    expect(fitsType('ministering_reminder', 'ministering', 'relief_society')).toBe(false)
+    expect(fitsType('ministering_reminder', null, 'relief_society')).toBe(true)
+    expect(fitsType('tithing_declaration', null, null)).toBe(false)
   })
 
   it('say when an appointment is, and never what it’s for', () => {
@@ -174,17 +185,39 @@ describe('sending', () => {
     const { cookie: elders } = await leader('elders_quorum')
     const callings = [{ wardId: 1, name: 'A', calling: 'Bishop' }, { wardId: 1, name: 'B', calling: 'President', organization: 'elders_quorum' as const }]
     await db.insert(leaders).values(callings.map((c) => ({ ...c, takesAppointments: true })))
-    await db.insert(appointmentTypes).values(['tithing', 'ministering'].map((slug) => ({ wardId: 1, slug, name: slug, minutes: 30 })))
-    await db.insert(appointmentTypeLeaders).values([1, 2].map((id) => ({ wardId: 1, typeId: id, leaderId: id })))
+    await db.insert(appointmentTypes).values(['tithing', 'ministering', 'other_leader', 'visit'].map((slug) => ({ wardId: 1, slug, name: slug, minutes: 30 })))
+    await db.insert(appointmentTypeLeaders).values([[1, 1], [2, 1], [3, 1], [2, 2], [4, 2]].map(([typeId, leaderId]) => ({ wardId: 1, typeId, leaderId })))
     for (const [cookie, key, typeId, from] of [
-      [bishop, 'appointment_invite', 1, 'Exec Sec'], [bishop, 'tithing_declaration', 1, 'Exec Sec'],
-      [elders, 'ministering_interview', 2, 'EQ'], [elders, 'presidency_invite', 2, 'EQ'],
+      [bishop, 'appointment_invite', 3, 'Exec Sec'], [bishop, 'tithing_declaration', 1, 'Exec Sec'],
+      [elders, 'ministering_interview', 2, 'EQ'], [elders, 'presidency_invite', 4, 'EQ'],
     ] as const) {
       expect((await send(cookie, start(key))).error).toBe('Choose what to invite them to book.')
       const { text } = await send(cookie, { ...start(key), typeId })
       expect(text!.startsWith(`Test ${from}: ${templateOf(key).body.replace('{link}', '')}`), text).toBe(true)
       expect(await linkIn(text!)).toMatch(/\/b\/\w{16}$/)
     }
+
+    // Words about one appointment never go with a link to another, whether saved, tested or changed later.
+    const sent = bird.sent.length
+    const mismatch = expect.stringContaining('doesn’t match what its link books')
+    for (const [cookie, key, typeId] of [
+      [bishop, 'tithing_declaration', 2], [bishop, 'appointment_invite', 1],
+      [elders, 'ministering_interview', 4], [elders, 'presidency_invite', 2], [elders, 'ministering_reminder', 2],
+    ] as const) {
+      expect(await send(cookie, { ...start(key), typeId }), key).toEqual({ status: 400, error: mismatch })
+      expect((await send(cookie, { template: key, body: 'My own words {link}', typeId })).error, key).toEqual(mismatch)
+      const test = await call('POST', '/api/portal/outreach/test', { cookie, body: { ...start(key), typeId, memberId: memberIds[0] } })
+      expect([test.status, await test.json()], key).toEqual([400, { error: mismatch }])
+    }
+    const nextOn = addDays(wardToday(), 30)
+    const rule = { who: 'all', changed: [], notBooked: null, withinDays: 0, months: 1, week: null, nextOn, audience: 'Everyone' }
+    await send(bishop, { ...start('tithing_declaration'), typeId: 1, repeat: rule })
+    const [repeat] = await db.select().from(outreachRepeats)
+    const change = (typeId: number) =>
+      call('PUT', `/api/portal/outreach/repeats/${repeat.id}`, { cookie: bishop, body: { ...start('tithing_declaration'), typeId, ...rule, was: nextOn } })
+    expect((await change(2)).status).toBe(400)
+    expect((await change(1)).status).toBe(200)
+    expect(bird.sent).toHaveLength(sent + 1)
   })
 
   it('signs a leader’s own words, and saves what they started from', async () => {

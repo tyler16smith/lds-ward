@@ -314,6 +314,16 @@ export default function DesignPage() {
                 { value: 'second', label: 'Second counselor' },
               ]}
             />
+            <Select
+              label="Pick list with headings"
+              name="pick-grouped"
+              options={[
+                { value: 'tithing', label: 'Tithing declaration', group: 'Invite to book' },
+                { value: 'bishop', label: 'Meet with the bishop', group: 'Invite to book' },
+                { value: 'activity', label: 'Ward activity', group: 'Ward news' },
+                { value: 'own', label: 'Write my own' },
+              ]}
+            />
             <PickSeveral />
             <Combobox
               label="Searchable list"

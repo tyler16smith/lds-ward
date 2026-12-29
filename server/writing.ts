@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { fillIn, hasDate, hasLink, unknownBlanks, whyTooLong } from '../shared/outreach.ts'
-import { datePage, eventPage, otherLinks, templateOf, templatesFor, type TemplateKey, type Used } from '../shared/templates.ts'
+import { datePage, eventPage, fitsType, otherLinks, templateOf, templatesFor, type TemplateKey, type Used } from '../shared/templates.ts'
 import { numberForList, plainPunctuation, usualCategory, type TextCategory } from '../shared/texting.ts'
 import { sayDate, sayTime, wardInstant, wardToday } from '../shared/time.ts'
 import { db } from './db.ts'
@@ -31,7 +31,6 @@ export function checkWords(ward: Ward, body: string, about: { group: ReturnType<
 
 export type Message = {
   body: string
-  typeId?: number | null
   template?: TemplateKey | null
   category?: TextCategory | null
   eventId?: number | null
@@ -46,8 +45,14 @@ export type Prepared = {
   category: TextCategory
 } & ({ [K in keyof Used]: null } | Used)
 
-/** Fills in the date and time, and works out where the link goes. The caller has checked the appointment type. */
-export async function prepare(ward: Ward, presidency: Presidency, message: Message, author: string | null): Promise<Prepared> {
+/** Fills in the date and time, and works out where the link goes. The caller has looked up the appointment type. */
+export async function prepare(
+  ward: Ward,
+  presidency: Presidency,
+  message: Message,
+  type: { id: number; slug: string } | null,
+  author: string | null,
+): Promise<Prepared> {
   const { template: key } = message
   if (key && !templatesFor(presidency).includes(key)) throw badRequest('Choose a message from the list.')
   const template = key ? templateOf(key) : null
@@ -55,8 +60,10 @@ export async function prepare(ward: Ward, presidency: Presidency, message: Messa
   const edited = body !== template?.body
   if (edited && !freeformAllowed()) throw conflict(FREEFORM_OFF)
 
-  const typeId = message.typeId ?? null
+  const typeId = type?.id ?? null
   if (template?.needs === 'type' && typeId === null) throw badRequest('Choose what to invite them to book.')
+  // Otherwise a text about tithing could open a ministering interview.
+  if (key && !fitsType(key, type?.slug ?? null, presidency)) throw badRequest('That message doesn’t match what its link books. Choose the template again.')
   let page: string | null = template?.page ?? null
   if (message.eventId) {
     const event = only(

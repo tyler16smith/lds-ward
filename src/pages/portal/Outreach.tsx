@@ -30,7 +30,7 @@ import {
   whyTooLong,
 } from '../../../shared/outreach.ts'
 import { presidencyOf, type Role } from '../../../shared/permissions.ts'
-import { otherLinks, pageAbout, seemsAbout, templateForType, templateOf, templatesFor, type TemplateKey } from '../../../shared/templates.ts'
+import { fitsType, otherLinks, pageAbout, seemsAbout, templateForType, templateOf, templatesFor, type TemplateKey } from '../../../shared/templates.ts'
 import {
   CATEGORY_LABELS,
   COST_PER_TEXT,
@@ -46,6 +46,7 @@ import {
   type NoTextReason,
   type TextCategory,
   type TextingMode,
+  type Organization,
 } from '../../../shared/texting.ts'
 import { addDays, addMonths, daysBetween, sayDate, sayTime, wardInstant, wardToday, weekday } from '../../../shared/time.ts'
 import {
@@ -128,11 +129,25 @@ type Draft = {
 const LOOK_BACK_DAYS = 180
 const usualSince = () => addDays(wardToday(pretend?.now()), -LOOK_BACK_DAYS)
 
+/** The templates that don't invite anyone to book. Each appointment type is a choice of its own. */
+const newsTemplates = (presidency: Organization | null) => templatesFor(presidency).filter((key) => templateOf(key).needs !== 'type')
+
+/** Older messages could have words about one appointment and a link to another. The link decides, as it does in the menu. */
+function matchLink(draft: Draft, types: Directory['types'], presidency: Organization | null): Draft {
+  const { template, body, typeId } = draft
+  if (!template || templateOf(template).needs !== 'type') return draft
+  const type = types.find((t) => String(t.id) === typeId)
+  if (!type) return { ...draft, template: null, typeId: '' }
+  if (fitsType(template, type.slug, presidency)) return draft
+  const right = templateForType(type.slug, presidency)
+  return { ...draft, template: right, body: body === templateOf(template).body ? templateOf(right).body : body }
+}
+
 /** The first message a leader can send, or the one for a type in the address, like ?new=1&type=tithing. */
 function firstDraft(role: Role, { types, freeform }: Directory, slug: string | null): Draft {
-  const type = types.find((t) => t.slug === slug)
+  const type = types.find((t) => t.slug === slug) ?? (freeform ? undefined : types[0])
   const presidency = presidencyOf(role)
-  const template = type ? templateForType(type.slug, presidency) : freeform ? null : templatesFor(presidency)[0]
+  const template = type ? templateForType(type.slug, presidency) : freeform ? null : newsTemplates(presidency)[0]
   return {
     who: 'all',
     picked: [],
@@ -300,7 +315,7 @@ function whenOf({ months, week, nextOn }: Editing, today: string): When {
 /** Writes a new list, or changes one that repeats. */
 function Compose({
   directory,
-  draft,
+  draft: saved,
   editing,
   userName,
   role,
@@ -315,6 +330,9 @@ function Compose({
   onSaved: (id: number) => void
 }) {
   const { types, groups, events, smsName, author, freeform, linkStart, tokenLength, mode } = directory
+  // The bishopric can change a presidency's list, and it still goes to that presidency's members.
+  const presidency = editing ? editing.organization : presidencyOf(role)
+  const [draft] = useState(() => matchLink(saved, types, presidency))
   const [who, setWho] = useState(draft.who)
   // The people whose box was changed: added when picking names, left out otherwise.
   const [changed, setChanged] = useState(() => new Set(draft.picked))
@@ -340,8 +358,6 @@ function Compose({
   const lastTry = useRef({ content: '', key: '' })
 
   // Who
-  // The bishopric can change a presidency's list, and it still goes to that presidency's members.
-  const presidency = editing ? editing.organization : presidencyOf(role)
   const whoOptions = [
     // A presidency only gets its own members, so there's nobody to choose between.
     ...(presidency
@@ -407,18 +423,19 @@ function Compose({
     setBody(next)
   }
 
+  /** The menu's value: "type:3" for an appointment, a template's key for anything else, or empty for one written from scratch. */
+  const choice = started?.needs === 'type' ? `type:${typeId}` : (template ?? '')
+
   function chooseTemplate(value: string) {
-    const key = (value || null) as TemplateKey | null
     // The menu also reports a choice that was already on, which mustn't erase anything.
-    if (key === template) return
+    if (value === choice) return
+    const toBook = types.find((t) => value === `type:${t.id}`)
+    const key = toBook ? templateForType(toBook.slug, presidency) : ((value || null) as TemplateKey | null)
     const next = key ? templateOf(key) : null
-    replaceWith(next?.body ?? '')
+    // Several appointments can share the same words, so what a leader changed still fits.
+    if (key !== template) replaceWith(next?.body ?? '')
     setTemplate(key)
-    if (next?.needs !== 'type') setTypeId('')
-    else {
-      const usual = types.find((t) => templateForType(t.slug, presidency) === key)
-      setTypeId(String(usual?.id ?? ''))
-    }
+    setTypeId(String(toBook?.id ?? ''))
     if (next?.needs !== 'event') setEventId('')
     if (next?.needs !== 'date') setDate('')
     if (next?.needs === 'event' || next?.needs === 'date') setRepeat({ ...repeat, months: '' })
@@ -465,8 +482,8 @@ function Compose({
         ? 'Choose the event.'
         : started?.needs === 'date' && !date
           ? 'Choose the date.'
-          : started?.needs === 'type' && !about
-            ? 'Choose what to invite them to book.'
+          : started?.needs === 'type' && !linked
+            ? 'Add the link back, so they can book.'
             : hasDate(filled)
               ? 'Type the date and time, or choose an event.'
               : linked && !about && !event && !date && !started?.page
@@ -529,23 +546,16 @@ function Compose({
         <h2 className="text-2xl">What</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <Select
-            label="Start from"
-            value={template ?? ''}
+            label="Template"
+            value={choice}
             options={[
-              ...templatesFor(presidency).map((key) => ({ value: key, label: templateOf(key).label! })),
+              ...types.map((t) => ({ value: `type:${t.id}`, label: t.name, group: 'Invite to book' })),
+              ...newsTemplates(presidency).map((key) => ({ value: key, label: templateOf(key).label!, group: presidency ? 'News' : 'Ward news' })),
               ...(freeform ? [{ value: '', label: 'Write my own' }] : []),
             ]}
             onChange={chooseTemplate}
+            hint={types.length === 0 ? 'To invite people to book, someone has to hold an appointment type. The bishopric or a secretary can add one under Schedules.' : undefined}
           />
-          {started?.needs === 'type' && (
-            <Select
-              label="Invite them to book"
-              value={typeId}
-              options={types.map((t) => ({ value: t.id, label: t.name }))}
-              onChange={setTypeId}
-              hint={types.length === 0 ? 'Nobody holds an appointment type yet. The bishopric or a secretary can add one under Schedules.' : undefined}
-            />
-          )}
           {started?.needs === 'event' && (
             <Select
               label="Event"

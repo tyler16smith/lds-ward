@@ -186,8 +186,8 @@ export function registerOutreachRoutes(app: Hono) {
     mustBeOn(ward)
     if (!canSendList()) throw conflict(LIST_HOURS)
     const presidency = presidencyOf(user.role)
-    if (body.typeId) await typeById(ward, body.typeId, presidency)
-    const message = await prepare(ward, presidency, body, user.name)
+    const type = body.typeId ? await typeById(ward, body.typeId, presidency) : null
+    const message = await prepare(ward, presidency, body, type, user.name)
     const held = await whyHeld({ ward, group: senderOf({ ...message, organization: presidency }).group, leaders: [user.id] }, user.id, body.memberIds.length)
     if (held) throw conflict(held)
     const { repeat } = body
@@ -245,7 +245,7 @@ export function registerOutreachRoutes(app: Hono) {
     const reason = whyNoText({ ...rest, mobile }) ?? whyNotInTest(ward, mobile)
     if (reason || !mobile) throw conflict(`You can’t text them: ${NO_TEXT_REASONS[reason ?? 'unreadable']}.`)
     const type = body.typeId ? await typeById(ward, body.typeId, presidency) : null
-    const { page, typeId, body: words, ...used } = await prepare(ward, presidency, body, user.name)
+    const { page, typeId, body: words, ...used } = await prepare(ward, presidency, body, type, user.name)
     const path = type ? `/appt?type=${type.slug}` : page
     const link = path && hasLink(words) ? await shortLink(ward, path) : undefined
     const group = numberForList(presidency, typeId)
@@ -324,10 +324,10 @@ export function registerOutreachRoutes(app: Hono) {
     const { startsOn, organization, createdBy } = await repeatById(ward, id, presidencyOf(user.role))
     const { typeId, audience, who, changed, notBooked, withinDays, months, week, nextOn, was } = input
     // It still goes out for the same presidency, so it keeps to that one's appointment types.
-    if (typeId) await typeById(ward, typeId, organization)
+    const type = typeId ? await typeById(ward, typeId, organization) : null
     if (notBooked) await typeById(ward, notBooked, organization)
     if (input.eventId || input.date) throw badRequest(ONCE)
-    const message = await prepare(ward, organization, input, await authorName(ward, createdBy))
+    const message = await prepare(ward, organization, input, type, await authorName(ward, createdBy))
     const badDate = whyNotNextOn(nextOn, week, wardToday())
     if (badDate) throw badRequest(badDate)
     const [saved] = await db
