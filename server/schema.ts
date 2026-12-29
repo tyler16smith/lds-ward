@@ -20,7 +20,7 @@ import type { Role } from '../shared/permissions.ts'
 import { VACANT, type Area } from '../shared/callings.ts'
 import type { SurveyPayload } from '../shared/inputs.ts'
 import type { RepeatRule, SkipReason } from '../shared/outreach.ts'
-import type { Gender, NumberGroup, Organization, TextStatus } from '../shared/texting.ts'
+import type { Gender, NumberGroup, Organization, TextCategory, TextStatus } from '../shared/texting.ts'
 
 // Change a table here, then run `npm run db:generate` and commit the migration.
 // Never edit a migration that has already been merged.
@@ -32,14 +32,20 @@ export const wards = pgTable(
     id: serial('id').primaryKey(),
     // Always has a hyphen, so it can't be mistaken for a page. See shared/wards.ts.
     slug: text('slug').notNull().unique(),
-    // A reply can only go to one ward for now, so only one can have texting. The index below makes sure of it,
-    // because a reply to a shared number wouldn't say which ward it's for.
+    // Whether Tyler said it may text. Anyone can start a ward, so it's off until then.
     texting: boolean('texting').notNull().default(false),
+    // What its texts call it, like "Orchard 7th". Tyler approves each one, so nobody can text as someone else.
+    smsName: text('sms_name'),
+    // A name its leaders asked for. Also how a ward asks for texting.
+    smsNameWanted: text('sms_name_wanted'),
     // Whether the front page shows it. A ward that signed itself up isn't, because anyone could make up a name.
     listed: boolean('listed').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [uniqueIndex('wards_one_texting').on(table.texting).where(sql`${table.texting}`)],
+  (table) => [
+    check('wards_sms_name', sql`NOT ${table.texting} OR ${table.smsName} IS NOT NULL`),
+    check('wards_sms_name_length', sql`length(${table.smsName}) BETWEEN 1 AND 20`),
+  ],
 )
 
 /** Addresses a ward used to have. Links to them still work, and no other ward can take one. */
@@ -233,7 +239,7 @@ export const appointments = pgTable(
     notes: text('notes'),
     // The one member with this phone number, if there is one. Never shown to the public.
     memberId: integer('member_id').references((): AnyPgColumn => members.id, { onDelete: 'set null' }),
-    // They agreed to a confirmation and reminders for this appointment.
+    // Whether to text about it, if whoever booked has signed up for texts. That's checked as each text goes.
     textsOk: boolean('texts_ok').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -280,10 +286,9 @@ export const members = pgTable('members', {
   organization: text('organization').$type<Organization>(),
   // `phone` as +18015550123, or empty if it can't be read. Set it with toMobile() whenever phone changes.
   mobile: text('mobile'),
-  // Nobody is texted without this. It covers the number they had when they agreed.
+  // From before people signed themselves up. Not used: see text_signups. Drop all three in a later deploy.
   textConsentAt: timestamp('text_consent_at', { withTimezone: true }),
   textConsentSource: text('text_consent_source').$type<'survey' | 'leader'>(),
-  // The leader who recorded it, if they agreed in person.
   textConsentBy: integer('text_consent_by').references((): AnyPgColumn => portalUsers.id, { onDelete: 'set null' }),
 }, (table) => [uniqueIndex('members_ward').on(table.wardId, table.id)])
 
@@ -529,6 +534,92 @@ export const textStops = pgTable(
   (table) => [primaryKey({ columns: [table.group, table.mobile] })],
 )
 
+/**
+ * People who agreed to texts from a ward, by phone. Someone can agree in more than one ward. Only they can add
+ * themselves, with a code sent to that phone, and a reply goes to the ward they chose here.
+ */
+export const textSignups = pgTable(
+  'text_signups',
+  {
+    id: serial('id').primaryKey(),
+    wardId: wardId(),
+    mobile: text('mobile').notNull(),
+    agreedAt: timestamp('agreed_at', { withTimezone: true }).notNull(),
+    // When they left this ward's texts, like after moving. Agreeing again empties it.
+    leftAt: timestamp('left_at', { withTimezone: true }),
+    // What they turned off on the texts page. STOP is in text_stops.
+    offGroups: text('off_groups').array().$type<NumberGroup[]>().notNull().default(sql`'{}'::text[]`),
+    offCategories: text('off_categories').array().$type<TextCategory[]>().notNull().default(sql`'{}'::text[]`),
+  },
+  (table) => [
+    uniqueIndex('text_signups_ward_mobile').on(table.wardId, table.mobile),
+    index('text_signups_mobile_idx').on(table.mobile),
+  ],
+)
+
+/** The record of each time someone agreed, exactly as they saw it. Rows are only added. */
+export const textConsents = pgTable(
+  'text_consents',
+  {
+    id: serial('id').primaryKey(),
+    wardId: wardId(),
+    mobile: text('mobile').notNull(),
+    source: text('source').$type<'texts_page'>().notNull(),
+    wording: text('wording').notNull(),
+    adult: boolean('adult').notNull(),
+    // What was on and off when they agreed.
+    choices: jsonb('choices').$type<{ offGroups: NumberGroup[]; offCategories: TextCategory[]; moved: boolean }>().notNull(),
+    at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('text_consents_mobile_idx').on(table.mobile)],
+)
+
+/**
+ * The code someone asked us to text them. These three tables have no ward on purpose: a phone belongs to a person,
+ * who may be in more than one ward, and the numbers they text are shared.
+ */
+export const phoneCodes = pgTable('phone_codes', {
+  mobile: text('mobile').primaryKey(),
+  // A keyed hash, because six digits are easy to guess from a plain one.
+  codeHash: text('code_hash').notNull(),
+  tries: integer('tries').notNull().default(0),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+})
+
+/** A browser that entered the code for a phone. Only a hash of what's in its cookie is kept. */
+export const phoneSessions = pgTable('phone_sessions', {
+  idHash: text('id_hash').primaryKey(),
+  mobile: text('mobile').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+})
+
+/** Someone in more than one ward texted a number, so we asked which one it's for. */
+export const textQuestions = pgTable(
+  'text_questions',
+  {
+    group: text('group').$type<NumberGroup>().notNull(),
+    mobile: text('mobile').notNull(),
+    // In the order we listed them.
+    wardIds: integer('ward_ids').array().notNull(),
+    chosen: integer('chosen'),
+    // Bird's id for the text that chose it, so one that arrives twice isn't taken for a message.
+    answerId: text('answer_id'),
+    at: timestamp('at', { withTimezone: true }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.group, table.mobile] })],
+)
+
+/** What they texted, kept until they say which ward it's for. The daily job deletes it after a day. */
+export const textHeld = pgTable('text_held', {
+  providerId: text('provider_id').primaryKey(),
+  group: text('group').$type<NumberGroup>().notNull(),
+  mobile: text('mobile').notNull(),
+  body: text('body').notNull(),
+  pictures: integer('pictures').notNull().default(0),
+  media: jsonb('media').$type<{ id: string; type: string }[]>().notNull(),
+  at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+})
+
 /** One conversation with one phone number. */
 export const textThreads = pgTable(
   'text_threads',
@@ -561,6 +652,8 @@ export const textMessages = pgTable(
     // Bird's id and type for each one it kept.
     media: jsonb('media').$type<{ id: string; type: string }[]>(),
     kind: text('kind').$type<'person' | 'list' | 'automatic'>().notNull(),
+    // What it's about, which people can turn off. Empty for one everyone gets, like the text after they sign up.
+    category: text('category').$type<TextCategory>(),
     // Which reminder this is.
     reminder: text('reminder').$type<'day' | 'hour'>(),
     authorId: integer('author_id').references(() => portalUsers.id, { onDelete: 'set null' }),

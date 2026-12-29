@@ -118,7 +118,7 @@ describe('the site’s owner', () => {
     expect(to).toBe(`/${SECOND_WARD}/portal`)
     for (const ward of [SECOND_WARD, FIRST_WARD, SECOND_WARD]) {
       expect(await me(cookie!, ward)).toMatchObject({ ward, role: 'site_owner' })
-      const body = { name: `Sam ${ward}`, phone: '801-555-0108', textConsent: true }
+      const body = { name: `Sam ${ward}`, phone: '801-555-0108' }
       expect((await call('POST', '/api/portal/members', { cookie, ward, body })).status).toBe(200)
     }
     expect(await db.select().from(members).where(eq(members.wardId, 1))).toHaveLength(1)

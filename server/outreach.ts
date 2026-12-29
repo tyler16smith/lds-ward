@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm'
 import { INVITE_DAYS, fillIn, hasBooked, sameName, type Outcome, type Person } from '../shared/outreach.ts'
-import { isBadNumber, numberForList, numbersOf, toMobile, whyNoText, type NumberGroup, type TextStatus } from '../shared/texting.ts'
+import { isBadNumber, numberForList, numbersOf, toMobile, usualCategory, whyNoText, type NumberGroup, type TextCategory, type TextStatus } from '../shared/texting.ts'
 import type { Recipient } from '../shared/contract.ts'
 import { db, rowsOf } from './db.ts'
 import { ownAppointments, type Presidency } from './presidency.ts'
@@ -14,7 +14,8 @@ import {
   outreachRecipients,
   textMessages,
 } from './schema.ts'
-import { sendText, stoppedAll, textedNumbers } from './texting.ts'
+import { isSignedUp, signupsIn } from './signups.ts'
+import { sendText, stoppedAll, textedNumbers, whyNotNow } from './texting.ts'
 import { inviteToken } from './tokens.ts'
 import { whyNotInTest } from './sms.ts'
 import { inWard, wardUrl, type Ward } from './ward.ts'
@@ -36,7 +37,7 @@ export const membersToText = (ward: WardId, groups: NumberGroup[]) =>
       organization: members.organization,
       phone: members.phone,
       mobile: members.mobile,
-      textConsentAt: members.textConsentAt,
+      agreed: isSignedUp(ward, members.mobile),
       optedOut: stoppedAll(groups, members.mobile),
     })
     .from(members)
@@ -77,10 +78,16 @@ export async function bookingsByMember(
   return booked
 }
 
+const offFor = (signup?: { offGroups: NumberGroup[]; offCategories: TextCategory[] }) => ({
+  offGroups: signup?.offGroups ?? [],
+  offCategories: signup?.offCategories ?? [],
+})
+
 /** Everyone a leader can choose from, and the groups they're in. A presidency gets only its own members. */
 export async function directoryOf(ward: Ward, presidency: Presidency, numbers = numbersOf(presidency)) {
-  const [everyone, texted, groups, inGroups] = await Promise.all([
+  const [everyone, signups, texted, groups, inGroups] = await Promise.all([
     membersToText(ward, numbers),
+    signupsIn(ward),
     textedNumbers(ward, numbers),
     db.select().from(heGroups).where(inWard(heGroups, ward)).orderBy(asc(heGroups.name)),
     db.select().from(heGroupMembers).where(inWard(heGroupMembers, ward)).orderBy(asc(heGroupMembers.name)),
@@ -95,6 +102,7 @@ export async function directoryOf(ward: Ward, presidency: Presidency, numbers = 
         gender: row.gender,
         organization: row.organization,
         blocked: whyNoText(row) ?? whyNotInTest(ward, row.mobile),
+        ...offFor(row.mobile === null ? undefined : signups.get(row.mobile)),
         textedBefore: row.mobile !== null && texted.has(row.mobile),
         booked: booked.get(row.id) ?? [],
       }),
@@ -201,13 +209,14 @@ type List = Pick<typeof outreach.$inferSelect, 'id' | 'body' | 'typeId' | 'creat
 /** Texts one person, after checking again that we may. */
 async function textRecipient(ward: Ward, list: List, id: number) {
   const group = numberForList(list.organization, list.typeId)
+  const category = usualCategory(list.organization, list.typeId)
   const [person] = await db
     .select({
       token: outreachRecipients.token,
       name: members.name,
       phone: members.phone,
       mobile: members.mobile,
-      textConsentAt: members.textConsentAt,
+      agreed: isSignedUp(ward, members.mobile),
       optedOut: stoppedAll([group], members.mobile),
     })
     .from(outreachRecipients)
@@ -225,15 +234,17 @@ async function textRecipient(ward: Ward, list: List, id: number) {
     mobile: person.mobile,
     body: fillIn(list.body, { name: person.name, link: inviteLink(ward, person.token) }),
     kind: 'list',
+    category,
     authorId: list.createdBy,
     recipientId: id,
     organization: list.organization,
     group,
   })
   if (status !== null) return void (await setRecipients([id], { status: 'done' }))
-  // Either their text was already saved, or they replied STOP in the last moment.
+  // Their text was already saved, or they turned these off, or replied STOP in the last moment.
   const [saved] = await db.select({ id: textMessages.id }).from(textMessages).where(eq(textMessages.recipientId, id))
-  await setRecipients([id], saved ? { status: 'done' } : { status: 'skipped', skipReason: 'opted_out' })
+  const why = saved ? null : await whyNotNow(ward, person.mobile, group, category)
+  await setRecipients([id], saved ? { status: 'done' } : { status: 'skipped', skipReason: why === 'stopped' || !why ? 'opted_out' : why })
 }
 
 /** Whether Bird took none of these, for a reason that isn't about the people. */

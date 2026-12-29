@@ -56,7 +56,7 @@ npm run ward:add
 
 It prints a temporary password for the ward's first leader, who fills in the rest from the portal. To change a ward's address, run `npm run ward:rename -- <old> <new>`. Old links keep working. Both use the database in `DATABASE_URL`.
 
-Only one ward can text for now. The others don't show texting at all.
+A ward can text once the site's owner approves it. Its leaders ask under **Settings**, and the owner answers under **Wards that text** in the portal.
 
 Addresses from before there were several wards, like `/calendar`, go to the 172nd.
 
@@ -112,6 +112,8 @@ It needs the Workers Paid plan, because checking a password takes more time than
 Texts go through [Bird](https://bird.com). Until it's set up, the site works as usual: locally, texts are saved and marked "Not really sent", and the real site doesn't offer them.
 
 Every ward shares four numbers: Executive Secretary, Elders Quorum, Relief Society and Ward. The number someone texts decides who reads it. STOP to one number stops only that one, for every ward.
+
+Members sign themselves up at `/<ward>/texts`. They enter a code we text them, agree, and choose which numbers and kinds of texts they want. Nobody else can sign them up. A text goes to the ward its phone signed up in, and someone in two wards is asked which one. On your computer, the page shows the code instead of texting it.
 
 Turn it on only after the site is on Cloudflare, because Vercel doesn't run the job that sends reminders.
 
@@ -188,7 +190,7 @@ Without these, **Connect** adds a test account locally, and the real site offers
 
 - Photos are stored in `uploads/` locally and in Vercel Blob when hosted. The limit is 4 MB, and the site shrinks large photos before sending them.
 - Members book from each leader's hours under Schedules, 12 hours to 28 days ahead.
-- People who agree to texts get a confirmation, reminders a day and an hour before, and a text if the appointment moves or is cancelled. Leaders have to tell everyone else themselves.
+- People who sign up for texts get a confirmation, reminders a day and an hour before, and a text if the appointment moves or is cancelled. Leaders have to tell everyone else themselves.
 - **Text a list** sends 20 at a time while the page is open. Closing it stops the list, and **Continue** picks up where it left off without texting anyone twice.
 - Texts are deleted after 12 months, and notes to a leader 90 days after the appointment.
 - Leaders can turn on **Your text alerts** to get a text when someone replies. It goes to whoever wrote the text, or whoever the appointment is with, and says who replied but not what they said. One person in each group can also take the alerts that belong to nobody else. Short answers like "thanks" don't send one.

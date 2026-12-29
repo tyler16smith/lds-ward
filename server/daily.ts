@@ -1,8 +1,10 @@
 import { and, eq, isNotNull, lt, notExists, or, sql } from 'drizzle-orm'
 import { syncCalendars } from './calendars.ts'
 import { db } from './db.ts'
+import { deleteOldPhones } from './phones.ts'
 import { purgeLimits } from './rate-limit.ts'
 import { appointments, outreach, sessions, textMessages, textThreads } from './schema.ts'
+import { deleteOldHeld } from './routing.ts'
 import { giveUpOnQueued, scheduleMissingReminders } from './texting.ts'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -50,6 +52,8 @@ const steps = {
   textsDeleted: deleteOldTexts,
   notesForgotten: forgetOldNotes,
   sessionsDeleted: deleteOldSessions,
+  phonesForgotten: deleteOldPhones,
+  heldTextsDeleted: deleteOldHeld,
   calendarsSynced: syncCalendars,
 }
 

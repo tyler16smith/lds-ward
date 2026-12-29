@@ -238,7 +238,7 @@ export function ImportMembers({
         onChange={(e) => void choose(e.target.files?.[0])}
       />
       <p className="text-sm text-muted">
-        Texting consent is never imported. Everyone new starts as not having agreed to texts.
+        This never signs anyone up for texts. Only they can, on the site’s Texts page.
         {mayCall && ' Callings are added to Leaders and callings, where only leaders see them.'}
       </p>
       {problem && <Notice tone="error">{problem}</Notice>}

@@ -96,17 +96,17 @@ describe('importing', () => {
 
   it('adds new people without consent, whatever the request says', async () => {
     const { cookie } = await leader('clerk')
-    const person = { name: 'Sam Jones', phone: '801-555-0101', textConsent: true, textConsentAt: '2027-01-01T00:00:00Z' }
+    const person = { name: 'Sam Jones', phone: '801-555-0101', textConsentAt: '2027-01-01T00:00:00Z' }
     expect(await json(key, { cookie, body: { members: [person, { name: 'Ana Lee' }] } })).toEqual({ added: 2, skipped: 0 })
     expect(await db.select().from(members).orderBy(members.id)).toMatchObject([
-      { name: 'Sam Jones', mobile: '+18015550101', textConsentAt: null, textConsentSource: null, textConsentBy: null },
+      { name: 'Sam Jones', mobile: '+18015550101', textConsentAt: null },
       { name: 'Ana Lee', mobile: null, textConsentAt: null },
     ])
   })
 
   it('skips and never changes people already listed', async () => {
     const { cookie } = await leader('clerk')
-    const body = { name: 'Sam Jones', phone: '801-555-0101', textConsent: true }
+    const body = { name: 'Sam Jones', phone: '801-555-0101' }
     await json('POST /api/portal/members', { cookie, body })
     const before = await db.select().from(members)
     const people = [{ name: 'Sam Jones', phone: '8015550101', calling: 'Clerk' }, { name: 'Sam Jones' }]

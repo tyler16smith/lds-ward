@@ -14,6 +14,7 @@ import InvitePage from './pages/InvitePage'
 import NotFoundPage from './pages/NotFoundPage'
 import PhotosPage from './pages/PhotosPage'
 import SundayPage from './pages/SundayPage'
+import TextsPage from './pages/TextsPage'
 import WelcomePage from './pages/WelcomePage'
 
 // These use drop-downs, which are a big download, so the rest of the site doesn't wait for them.
@@ -53,6 +54,7 @@ export default function App() {
         <Route path="/musical" element={<SundayPage open="musical" />} />
         <Route path="/rsvp" element={<RsvpPage />} />
         <Route path="/welcome" element={<WelcomePage />} />
+        <Route path="/texts" element={<TextsPage />} />
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/portal/:section?" element={<PortalPage />} />

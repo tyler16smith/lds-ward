@@ -38,5 +38,8 @@ export const isSitePath = (path: string) => SITE_PATHS.test(path.split('?')[0])
 export const wardApi = (path: string, slug: string) =>
   isSitePath(path) ? path : path.replace(/^\/api\//, `/api/wards/${slug}/`)
 
+/** The ward's four numbers, for a phone to save as contacts. */
+export const contactsPath = (slug: string) => `/api/wards/${slug}/contacts.vcf` as const
+
 /** Tells a phone what to call the ward's site on its home screen. */
 export const manifestPath = (slug: string) => `/api/wards/${slug}/manifest.webmanifest` as const

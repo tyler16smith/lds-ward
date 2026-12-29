@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { GENDER_LABELS, GENDERS, textConsent } from '../../shared/texting.ts'
-import { Checkbox, Form, Notice, Page, SkeletonText, TextArea, TextField } from '../components/ui'
+import { GENDER_LABELS, GENDERS } from '../../shared/texting.ts'
+import { ButtonLink, Form, Notice, Page, TextArea, TextField } from '../components/ui'
 import { Select } from '../components/ui/dropdowns'
 import { api } from '../lib/api'
 import { shrinkPhoto } from '../lib/photos'
@@ -13,6 +13,14 @@ export default function SurveyPage() {
     return (
       <Page title="Ward Survey">
         <Notice tone="success">Thanks! A ward leader will review your answers and add you to the directory.</Notice>
+        {site.data?.texting && (
+          <div className="mt-6">
+            <p>Want to hear about appointments and activities by text?</p>
+            <ButtonLink className="mt-3" to="/texts">
+              Sign up for texts
+            </ButtonLink>
+          </div>
+        )}
       </Page>
     )
   }
@@ -34,13 +42,6 @@ export default function SurveyPage() {
       >
         <TextField label="Full name" name="fullName" autoComplete="name" required />
         <TextField label="Phone" name="phone" type="tel" autoComplete="tel" />
-        {/* It has to name the ward, so it waits for that. Without it they can still send the survey. */}
-        {site.data?.texting && <Checkbox label={textConsent(site.data.wardName)} name="textConsent" />}
-        {!site.data && !site.error && (
-          <div>
-            <SkeletonText lines={3} />
-          </div>
-        )}
         <TextField label="Email" name="email" type="email" autoComplete="email" />
         <Select
           label="Gender"

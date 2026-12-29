@@ -219,6 +219,11 @@ export default function Layout() {
                 <ButtonLink variant="plain" href="/start" className={footerLink}>
                   Set up your ward
                 </ButtonLink>
+                {site?.texting && (
+                  <ButtonLink variant="plain" to="/texts" className={footerLink}>
+                    Texts
+                  </ButtonLink>
+                )}
                 <ButtonLink variant="plain" to="/terms" className={footerLink}>
                   Terms of Use
                 </ButtonLink>

@@ -2,8 +2,8 @@ import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { listInput, listTestInput, repeatInput, skipInput } from '../../shared/inputs.ts'
 import { presidencyOf } from '../../shared/permissions.ts'
-import { canSendList, fillIn, hasBooked, LIST_HOURS, repeatStart, whoGetsRepeat, whyNotNextOn } from '../../shared/outreach.ts'
-import { NO_TEXT_REASONS, numberForList, numbersOf, whyNoText } from '../../shared/texting.ts'
+import { canSendList, fillIn, hasBooked, LIST_HOURS, repeatStart, usualSender, whoGetsRepeat, whyNotNextOn } from '../../shared/outreach.ts'
+import { NO_TEXT_REASONS, numberForList, numbersOf, usualCategory, whyNoText } from '../../shared/texting.ts'
 import { wardToday } from '../../shared/time.ts'
 import { db, rowsOf } from '../db.ts'
 import { badRequest, conflict, only, unavailable } from '../http.ts'
@@ -83,7 +83,7 @@ async function repeatsFor(ward: Ward, presidency: Presidency) {
       ...{ id, body, audience, months, week, startsOn, nextOn },
       ...names,
       afterNext: dateAfter(repeat),
-      people: whoGetsRepeat(people, groups, repeat.rule, repeat.typeId).length,
+      people: whoGetsRepeat(people, groups, repeat.rule, repeat.typeId, usualSender(repeat.organization, repeat.typeId)).length,
     }
   })
 }
@@ -221,6 +221,7 @@ export function registerOutreachRoutes(app: Hono) {
     )
     const { name, mobile, ...rest } = only(person ? [person] : [], 'That member no longer exists.')
     const reason = whyNoText({ ...rest, mobile }) ?? whyNotInTest(ward, mobile)
+    const category = usualCategory(presidency, body.typeId ?? null)
     if (reason || !mobile) throw conflict(`You can’t text them: ${NO_TEXT_REASONS[reason ?? 'unreadable']}.`)
     const link = body.typeId ? wardUrl(ward, `/appt?type=${(await typeById(ward, body.typeId, presidency)).slug}`) : ''
     const status = await sendText({
@@ -228,11 +229,12 @@ export function registerOutreachRoutes(app: Hono) {
       mobile,
       body: fillIn(body.body, { name, link }),
       kind: 'person',
+      category,
       authorId: user.id,
       organization: presidency,
       group: numberForList(presidency, body.typeId ?? null),
     })
-    if (status === null) throw conflict(`You can’t text them: ${NO_TEXT_REASONS.opted_out}.`)
+    if (status === null) throw conflict(`You can’t text them: ${NO_TEXT_REASONS.turned_off}.`)
     if (status !== 'queued' && status !== 'sent' && status !== 'delivered' && status !== 'simulated') {
       throw unavailable('The test didn’t go out. Open their conversation under Messages to see why.')
     }

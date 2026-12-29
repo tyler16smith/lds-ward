@@ -34,6 +34,7 @@ describe('who can call what', () => {
       'GET /api/rsvp',
       'GET /api/sacrament',
       'GET /api/site',
+      'GET /api/texts',
       'GET /api/wards',
       'POST /api/appointments/book',
       'POST /api/datenight',
@@ -48,8 +49,16 @@ describe('who can call what', () => {
       'POST /api/rides/:id/join',
       'POST /api/rsvp',
       'POST /api/survey',
+      // Members sign themselves up for texts. All but the first two need the cookie that entering a code sets.
+      'POST /api/texts/agree',
+      'POST /api/texts/code',
+      'POST /api/texts/leave',
+      'POST /api/texts/signout',
+      'POST /api/texts/stop',
+      'POST /api/texts/verify',
       'POST /api/wards',
       'PUT /api/appointments/manage/:token',
+      'PUT /api/texts',
     ])
   })
 
@@ -63,6 +72,7 @@ describe('who can call what', () => {
       { key: 'GET /api/portal/google/callback', protectedBy: 'A sealed state, and Google' },
       { key: 'GET /api/calendar/google/callback', protectedBy: 'The signed-in leader and a sealed state' },
       { key: 'GET /api/calendar/feed/:token', protectedBy: 'The token, rate limited' },
+      { key: 'GET /api/wards/:ward/contacts.vcf', protectedBy: 'Nothing. It’s the ward’s numbers' },
       { key: 'POST /api/bird/webhook', protectedBy: 'Bird’s signature' },
       { key: 'GET /api/cron/daily', protectedBy: 'CRON_SECRET' },
       { key: 'GET /api/cron/lists', protectedBy: 'CRON_SECRET' },

@@ -5,7 +5,7 @@ import type * as inputs from './inputs.ts'
 import type { Person, Result, SkipReason } from './outreach.ts'
 import type { Role } from './permissions.ts'
 import type { OpenTime } from './schedule.ts'
-import type { NoTextReason, TextingMode } from './texting.ts'
+import type { NoTextReason, NumberGroup, TextingMode, TurnedOff } from './texting.ts'
 
 /**
  * Every API endpoint: what it takes and what it returns.
@@ -30,7 +30,7 @@ export type WardEvent = Row<typeof tables.events>
 export type AppointmentType = Row<typeof tables.appointmentTypes>
 export type AppointmentSlot = Row<typeof tables.appointmentSlots>
 export type SacramentProgram = Row<typeof tables.sacramentPrograms>
-export type Member = Omit<Row<typeof tables.members>, 'calling'>
+export type Member = Omit<Row<typeof tables.members>, 'calling' | 'textConsentAt' | 'textConsentSource' | 'textConsentBy'>
 export type Survey = Row<typeof tables.surveyResponses>
 export type PrayerRequest = Row<typeof tables.prayerRequests>
 export type Photo = Row<typeof tables.photos>
@@ -135,7 +135,23 @@ export type Recipient = Result & {
   threadId: number | null
 }
 
+/**
+ * `texted` is only true when this browser has shown that the phone is theirs. Otherwise the answer would tell
+ * anyone whether a number they typed gets the ward's texts.
+ */
 type BookedResult = { manageToken: string; leaderName: string; startsAt: Date; texted: boolean }
+
+/** A phone someone entered a code for, and what it gets from this ward. */
+export type TextsMe = TurnedOff & {
+  phone: string
+  signedUp: boolean
+  /** Their other wards, by the names texts use. */
+  otherWards: string[]
+  /** Numbers they replied STOP to. Only texting START to one brings it back. */
+  stopped: { group: NumberGroup; number: string | null }[]
+  /** Whether there are numbers to save. */
+  contacts: boolean
+}
 
 type LeaderSummary = Pick<Leader, 'id' | 'name' | 'calling'>
 type TypeWithLeaders = AppointmentType & { leaderIds: number[] }
@@ -188,13 +204,12 @@ export type Api = Contract<{
       type: AppointmentType | null
       leaders: LeaderSummary[]
       times: OpenTime[]
-      /** Whether to offer confirmations and reminders by text. */
+      /** Whether people can sign up for confirmations and reminders by text. */
       texts: boolean
     }
   }
   'POST /api/appointments/book': {
     body: Input<typeof inputs.bookingInput>
-    // `texted` is whether a confirmation went to the phone they typed.
     res: BookedResult
   }
   // The token stands in for an account, so these show nothing about who booked.
@@ -211,6 +226,19 @@ export type Api = Contract<{
     res: { firstName: string; type: Pick<AppointmentType, 'slug' | 'name' | 'description' | 'minutes'>; booked: boolean }
   }
   'POST /api/invite/:token': { body: Input<typeof inputs.inviteInput>; res: BookedResult }
+  // The texts page. These go by a cookie that entering the code sets.
+  'GET /api/texts': { res: { mode: TextingMode; me: TextsMe | null } }
+  /** `code` is only on a developer's own computer, where nothing is really texted. */
+  'POST /api/texts/code': { body: Input<typeof inputs.phoneInput>; res: { code: string | null } }
+  'POST /api/texts/verify': { body: Input<typeof inputs.phoneCodeInput>; res: Ok }
+  'POST /api/texts/agree': { body: Input<typeof inputs.textsInput>; res: Ok }
+  'PUT /api/texts': { body: Input<typeof inputs.textChoicesInput>; res: Ok }
+  /** Every number, in every ward. */
+  'POST /api/texts/stop': { res: Ok }
+  /** This ward only. */
+  'POST /api/texts/leave': { res: Ok }
+  /** Forgets the phone in this browser. */
+  'POST /api/texts/signout': { res: Ok }
   'POST /api/survey': { body: FormData; res: Ok }
   'POST /api/prayer': { body: Input<typeof inputs.prayerInput>; res: Ok }
   'GET /api/datenight': { res: DateNight[] }
@@ -394,8 +422,8 @@ export type Api = Contract<{
   /** Leaves the calling vacant, as a new row with a new id. */
   'POST /api/portal/leaders/:id/release': { res: Ok }
 
-  // consentRecordedBy names the leader, when someone agreed in person.
-  'GET /api/portal/members': { res: (Member & { callings: string[]; consentRecordedBy: string | null; optedOut: boolean })[] }
+  /** `agreed` is whether their phone signed up for texts, and `optedOut` whether it replied STOP to the number appointments come from. */
+  'GET /api/portal/members': { res: (Member & { callings: string[]; agreed: boolean; optedOut: boolean })[] }
   'POST /api/portal/members': { body: Input<typeof inputs.memberInput>; res: Member }
   // Adds everyone who isn't already a member, all together or not at all.
   'POST /api/portal/members/import': {
@@ -425,6 +453,26 @@ export type Api = Contract<{
   'POST /api/portal/sacrament': { body: Input<typeof inputs.sacramentInput>; res: SacramentProgram }
   'PUT /api/portal/sacrament/:id': { body: Partial<Input<typeof inputs.sacramentInput>>; res: Ok }
   'DELETE /api/portal/sacrament/:id': { res: Ok }
+
+  // Whether the ward can text, and what its texts call it. Asking for a name asks for both.
+  'GET /api/portal/texting': { res: { texting: boolean; smsName: string | null; wanted: string | null } }
+  'POST /api/portal/texting': { body: Input<typeof inputs.askTextingInput>; res: Ok }
+  // Only the site's owner. The :id is a ward's.
+  'GET /api/portal/text-wards': {
+    res: {
+      id: number
+      slug: string
+      name: string
+      stake: string
+      city: string
+      texting: boolean
+      smsName: string | null
+      wanted: string | null
+      /** How many phones signed up. */
+      people: number
+    }[]
+  }
+  'PUT /api/portal/text-wards/:id': { body: Input<typeof inputs.approveTextingInput>; res: Ok }
 
   'PUT /api/portal/settings': { body: Partial<Input<typeof inputs.settingsInput>>; res: Ok }
 

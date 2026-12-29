@@ -2,19 +2,22 @@ import { timingSafeEqual } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
-import { keywordIn, readerOf, type NumberGroup } from '../../shared/texting.ts'
+import { asksToStop, keywordIn, readerOf, settingsText, stoppedText, strangerText, type NumberGroup } from '../../shared/texting.ts'
 import { alertLeader, answeredAlert, type Reply } from '../alerts.ts'
 import { signedByBird, STATUS_EVENTS } from '../bird.ts'
 import { dailyJob } from '../daily.ts'
 import { db, rowsOf } from '../db.ts'
 import { badRequest, forbidden, unauthorized, unavailable } from '../http.ts'
-import { limit } from '../rate-limit.ts'
+import { appUrl } from '../host.ts'
+import { limit, type Limit } from '../rate-limit.ts'
 import { sendRepeats } from '../repeats.ts'
 import { rawRoute } from '../route.ts'
+import { doneHolding, routeText, type Held } from '../routing.ts'
 import { textMessages } from '../schema.ts'
-import { ourNumber, sendSms } from '../sms.ts'
-import { memberWith, moveForward, setOptOut, textNamed } from '../texting.ts'
-import { textingWard, wardById, type Ward } from '../ward.ts'
+import { wardsOf } from '../signups.ts'
+import { isReal, ourNumber, sendSms } from '../sms.ts'
+import { isOptedOut, memberWith, moveForward, setOptOut, textNamed } from '../texting.ts'
+import { wardById, wardUrl, type Ward } from '../ward.ts'
 
 /** Refuses anything Bird didn't sign. Hono keeps the body, so the check and the handler can both read it. */
 async function fromBird(c: Context) {
@@ -61,10 +64,10 @@ function filesIn(media: unknown) {
 }
 
 /** Saves a text to one of our numbers. The number says which group it's for. Null if we already have it. */
-async function saveReply(ward: Ward, group: NumberGroup, text: { id: string; mobile: string; body: string } & ReturnType<typeof filesIn>) {
+async function saveReply(ward: Ward, group: NumberGroup, mobile: string, text: Held) {
   const saved = await db.execute(sql`
     WITH thread AS (
-      INSERT INTO text_threads (ward_id, mobile, member_id) VALUES (${ward.id}, ${text.mobile}, ${memberWith(ward, text.mobile)})
+      INSERT INTO text_threads (ward_id, mobile, member_id) VALUES (${ward.id}, ${mobile}, ${memberWith(ward, mobile)})
       ON CONFLICT (ward_id, mobile) DO UPDATE SET member_id = COALESCE(text_threads.member_id, excluded.member_id)
       RETURNING id, ward_id
     ), last AS (
@@ -72,9 +75,9 @@ async function saveReply(ward: Ward, group: NumberGroup, text: { id: string; mob
       WHERE t.direction = 'out' AND t.number_group = ${group} AND t.status NOT IN ('failed', 'waiting', 'cancelled')
       ORDER BY COALESCE(t.send_at, t.created_at) DESC, t.id DESC LIMIT 1
     )
-    INSERT INTO text_messages (ward_id, thread_id, direction, body, pictures, media, kind, provider_id, status, number_group, organization)
-    SELECT ward_id, id, 'in', ${text.body}::text, ${text.pictures}::int, ${JSON.stringify(text.media)}::text::jsonb, 'person', ${text.id}::text, 'received',
-      ${group}::text, ${readerOf(group)}::text
+    INSERT INTO text_messages (ward_id, thread_id, direction, body, pictures, media, kind, provider_id, status, number_group, organization, created_at)
+    SELECT ward_id, id, 'in', ${text.body}::text, ${text.pictures}::int, ${JSON.stringify(text.media)}::text::jsonb, 'person', ${text.providerId}::text, 'received',
+      ${group}::text, ${readerOf(group)}::text, ${text.at.toISOString()}::timestamptz
     FROM thread
     ON CONFLICT (provider_id) DO NOTHING
     RETURNING id, thread_id AS "threadId", organization, (SELECT id FROM last) AS answering
@@ -82,30 +85,77 @@ async function saveReply(ward: Ward, group: NumberGroup, text: { id: string; mob
   return rowsOf<Reply>(saved)[0] ?? null
 }
 
+const under = async (action: string, who: string, cap: Limit) => {
+  try {
+    await limit(action, who, cap)
+    return true
+  } catch (err) {
+    if (err instanceof HTTPException) return false
+    throw err
+  }
+}
+
+// Each answer costs money, and two phones that answer automatically could go back and forth.
+const STRANGER_LIMIT: Limit = { max: 1, minutes: 30 * 24 * 60 }
+const ANSWER_LIMIT: Limit = { max: 5, minutes: 24 * 60 }
+
 /** Someone texted one of our numbers. */
 async function received(eventId: string, data: Data, at: Date) {
-  const [id, mobile, to] = [words(data.sms_id, 100), words(data.from, 40), words(data.to, 40)]
-  if (!id || !mobile) throw badRequest('Something is missing.')
+  const [providerId, mobile, to] = [words(data.sms_id, 100), words(data.from, 40), words(data.to, 40)]
+  if (!providerId || !mobile) throw badRequest('Something is missing.')
   const number = await ourNumber(to)
   if (!number) return console.error('A text came to a number that isn’t in text_numbers.')
   const body = words(data.text, 5000)
-  const files = filesIn(data.media)
   const { group } = number
+  const own = number.wardId ? await wardById(number.wardId) : null
+  const text: Held = { providerId, body, at, ...filesIn(data.media) }
+  /** Answers with a text of our own, once for each text they send. */
+  const say = async (answer: string, action: string, cap: Limit) => {
+    if (!isReal(mobile) || (await isOptedOut(group, mobile))) return
+    if (!(await isFirst(eventId)) || !(await under(action, `${group} ${mobile}`, cap))) return
+    await sendSms({ ward: own, group, to: mobile, body: answer, key: eventId })
+  }
+
   // First, because STOP counts whatever happens to the rest. Bird answers STOP, START and HELP itself.
   const keyword = keywordIn(body)
   if (keyword === 'STOP' || keyword === 'START') await setOptOut(group, mobile, keyword === 'STOP', at)
-  const ward = number.wardId ? await wardById(number.wardId) : await textingWard()
-  if (!ward) return console.error('A text came, and no ward has texting.')
-  // A leader answering an alert, as if it came from the member. It isn't theirs to the ward, so it isn't saved.
-  if (!keyword) {
-    const alert = await answeredAlert(ward, group, mobile, files.pictures > 0 ? null : body)
-    if (alert) {
-      if (alert.say && (await isFirst(eventId))) await sendSms({ ward, group, to: mobile, body: alert.say, key: eventId })
-      return
-    }
+  if (keyword === 'SETTINGS') {
+    const [only, another] = own ? [own] : await wardsOf(mobile)
+    return say(settingsText(only && !another ? wardUrl(only, '/texts') : `${appUrl()}/texts`), 'settings', ANSWER_LIMIT)
   }
-  const reply = await saveReply(ward, group, { id, mobile, body, ...files })
-  if (reply && !keyword) await alertLeader(ward, mobile, { ...reply, body, pictures: files.pictures })
+  // In their own words. Bird doesn't know about this one, so we say it worked.
+  const asked = !keyword && text.pictures === 0 && asksToStop(body)
+  if (asked) {
+    await say(stoppedText(group), 'stopped', ANSWER_LIMIT)
+    await setOptOut(group, mobile, true, at)
+  }
+  if (keyword || asked) {
+    // It shows in the conversation, if there's only one it could be in.
+    const [only, another] = own ? [own] : await wardsOf(mobile)
+    if (only && !another) await saveReply(only, group, mobile, text)
+    return
+  }
+
+  // A leader answering an alert, as if it came from the member. It isn't theirs to the ward, so it isn't saved.
+  const alert = await answeredAlert(group, mobile, text.pictures > 0 ? null : body)
+  if (alert) {
+    if (alert.say && (await isFirst(eventId))) await sendSms({ ward: own, group, to: mobile, body: alert.say, key: eventId })
+    return
+  }
+  const route = own ? { to: own } : await routeText(group, mobile, text)
+  if (!route.to) {
+    if ('ask' in route) return say(route.ask, 'which-ward', ANSWER_LIMIT)
+    return say(strangerText(`${appUrl()}/texts`), 'stranger', STRANGER_LIMIT)
+  }
+  const answered = 'held' in route
+  for (const one of answered ? route.held : [text]) {
+    const reply = await saveReply(route.to, group, mobile, one)
+    if (reply) await alertLeader(route.to, mobile, { ...reply, body: one.body, pictures: one.pictures })
+  }
+  if (answered) {
+    await doneHolding(route.held)
+    await say(route.say, 'which-ward', ANSWER_LIMIT)
+  }
 }
 
 /** What happened to a text we sent. */

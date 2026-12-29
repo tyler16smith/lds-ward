@@ -6,7 +6,7 @@ import { appointments, leaders, members, portalUsers, textMessages } from '../se
 import { isQuickAnswer } from '../shared/texting.ts'
 import { FIRST_WARD } from '../shared/wards.ts'
 import { bird, NUMBERS, refuse, SITE, startBird, textIn } from './bird.ts'
-import { addAccount, call, json, leader, resetDatabase, signIn } from './helpers.ts'
+import { addAccount, call, json, leader, resetDatabase, signIn, signUpPhones } from './helpers.ts'
 
 const SAM = '+18015550101'
 const ANN = '+18015550102'
@@ -19,10 +19,11 @@ beforeEach(async () => {
   await resetDatabase()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   await startBird()
+  await signUpPhones([SAM, ANN, BOB, EQ_PHONE])
   await db.insert(members).values([
-    { wardId: 1, name: 'Sam Lee', phone: '801-555-0101', mobile: SAM, organization: 'elders_quorum', textConsentAt: new Date() },
-    { wardId: 1, name: 'Ann Poe', phone: '801-555-0102', mobile: ANN, organization: 'elders_quorum', textConsentAt: new Date() },
-    { wardId: 1, name: 'Bob Ray', phone: '801-555-0103', mobile: BOB, organization: 'elders_quorum', textConsentAt: new Date() },
+    { wardId: 1, name: 'Sam Lee', phone: '801-555-0101', mobile: SAM, organization: 'elders_quorum' },
+    { wardId: 1, name: 'Ann Poe', phone: '801-555-0102', mobile: ANN, organization: 'elders_quorum' },
+    { wardId: 1, name: 'Bob Ray', phone: '801-555-0103', mobile: BOB, organization: 'elders_quorum' },
   ])
 })
 afterEach(() => {
@@ -87,6 +88,7 @@ describe('an alert', () => {
     await textIn(SAM, 'I can help', toElders)
     expect(bird.sent).toEqual([])
     // Someone we've never texted is the bishopric's.
+    await signUpPhones(['+18015550199'])
     await textIn('+18015550199', 'Who is this')
     expect(bird.sent).toMatchObject([{ to: BISHOP_PHONE, text: expect.stringContaining('(801) 555-0199 texted the ward') }])
     expect((await json('GET /api/portal/messages', { cookie: bishop })).threads).toHaveLength(2)
@@ -187,7 +189,7 @@ describe('a leader who answers the alert itself', () => {
 
   it('can still reply STOP, and is a member again once the ward texts them', async () => {
     const { bishop, elders } = await setUp()
-    await db.insert(members).values({ wardId: 1, name: 'Eli Park', phone: '801-555-0201', mobile: EQ_PHONE, textConsentAt: new Date() })
+    await db.insert(members).values({ wardId: 1, name: 'Eli Park', phone: '801-555-0201', mobile: EQ_PHONE })
     await write(elders, [1])
     await textIn(SAM, 'What time', toElders)
     await later(60)

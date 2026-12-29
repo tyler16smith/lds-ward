@@ -25,6 +25,11 @@ export default function WelcomePage() {
       </Load>
       <div className="mt-6 flex flex-wrap items-center gap-2">
         <ButtonLink to="/survey">Fill out the ward survey</ButtonLink>
+        {site?.texting && (
+          <ButtonLink variant="secondary" to="/texts">
+            Get ward texts
+          </ButtonLink>
+        )}
         {site?.groupmeUrl && <ArrowLink href={site.groupmeUrl}>Join the ward GroupMe</ArrowLink>}
       </div>
       {!request.error && (

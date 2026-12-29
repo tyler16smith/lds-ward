@@ -1,5 +1,5 @@
 import { and, eq, isNull, or, sql } from 'drizzle-orm'
-import { toMobile, type NumberGroup, type TextingMode } from '../shared/texting.ts'
+import { NUMBER_GROUPS, toMobile, type NumberGroup, type TextingMode } from '../shared/texting.ts'
 import { birdKeys, sendWithBird, type Sent } from './bird.ts'
 import { db } from './db.ts'
 import { stage } from './host.ts'
@@ -42,15 +42,21 @@ export function isReal(mobile: string) {
   return (env('TEXTING_TEST_NUMBERS') ?? '').split(',').some((number) => toMobile(number) === mobile)
 }
 
-/** The number a ward texts from for a group: its own if it has one, or the one every ward shares. */
-async function numberOf(ward: { id: number }, group: NumberGroup) {
+/** The number a ward texts from for a group: its own if it has one, or the one every ward shares. No ward means the shared one. */
+async function numberOf(ward: { id: number } | null, group: NumberGroup) {
   const [row] = await db
     .select({ number: textNumbers.number })
     .from(textNumbers)
-    .where(and(eq(textNumbers.group, group), or(eq(textNumbers.wardId, ward.id), isNull(textNumbers.wardId))))
+    .where(and(eq(textNumbers.group, group), or(ward ? eq(textNumbers.wardId, ward.id) : undefined, isNull(textNumbers.wardId))))
     .orderBy(sql`${textNumbers.wardId} NULLS LAST`)
     .limit(1)
   return row?.number ?? null
+}
+
+/** The four numbers a ward's members save, in the usual order. Fewer until they're all bought. */
+export async function numbersFor(ward: { id: number }) {
+  const all = await Promise.all(NUMBER_GROUPS.map(async (group) => ({ group, number: await numberOf(ward, group) })))
+  return all.flatMap(({ group, number }) => (number ? [{ group, number }] : []))
 }
 
 /** Which group one of our numbers is for, and whose it is if it isn't shared. Null if it isn't ours. */
@@ -63,7 +69,7 @@ export async function ourNumber(number: string) {
  * Really sends a text. This is the only way to Bird, and it checks again that the number may be texted.
  * `key` names this one try, so asking twice sends once. `about` comes back with each update.
  */
-export async function sendSms(text: { ward: { id: number }; group: NumberGroup; to: string; body: string; key: string; about?: string }): Promise<Sent> {
+export async function sendSms(text: { ward: { id: number } | null; group: NumberGroup; to: string; body: string; key: string; about?: string }): Promise<Sent> {
   if (!isReal(text.to)) return { answer: 'refused', error: 'stopped' }
   const from = await numberOf(text.ward, text.group)
   if (!from) return { answer: 'refused', error: 'no_number' }

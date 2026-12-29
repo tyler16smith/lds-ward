@@ -1,5 +1,5 @@
 import { and, asc, eq, exists, gte, isNotNull, lte, sql } from 'drizzle-orm'
-import { canSendList, nextRepeat, retriesSince, whoGetsRepeat } from '../shared/outreach.ts'
+import { canSendList, nextRepeat, retriesSince, usualSender, whoGetsRepeat } from '../shared/outreach.ts'
 import { numberForList } from '../shared/texting.ts'
 import { addDays, wardToday } from '../shared/time.ts'
 import { db } from './db.ts'
@@ -37,7 +37,7 @@ async function makeList(ward: Ward, repeat: Repeat) {
   const isLate = repeat.nextOn < addDays(wardToday(), -LATE_DAYS)
   if (!isLate && !(await hasTimes(ward, repeat))) return false
   const { people, groups } = await directoryOf(ward, repeat.organization, [numberForList(repeat.organization, repeat.typeId)])
-  const chosen = isLate ? [] : whoGetsRepeat(people, groups, repeat.rule, repeat.typeId).map((p) => p.id)
+  const chosen = isLate ? [] : whoGetsRepeat(people, groups, repeat.rule, repeat.typeId, usualSender(repeat.organization, repeat.typeId)).map((p) => p.id)
   const members = chosenMembers(ward, repeat.organization, chosen)
   // One statement. Moving the date is what claims it, so running this twice makes one list, and
   // someone who pressed Skip or Stop a moment ago wins.

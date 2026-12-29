@@ -32,6 +32,7 @@
     { "source": "/api/(.*)", "destination": "/api" },
     { "source": "/start", "destination": "/index.html" },
     { "source": "/demo", "destination": "/index.html" },
+    { "source": "/texts", "destination": "/index.html" },
     { "source": "/((?!api/|assets/).*)", "destination": "/ward.html" }
   ],
   "crons": [

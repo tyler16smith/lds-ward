@@ -4,7 +4,7 @@ import type { Role } from '../shared/permissions.ts'
 import { app } from '../server/app.ts'
 import { hashPassword } from '../server/auth.ts'
 import { db } from '../server/db.ts'
-import { portalUsers, settings, wards } from '../server/schema.ts'
+import { portalUsers, settings, textSignups, wards } from '../server/schema.ts'
 import { FIRST_WARD, wardApi } from '../shared/wards.ts'
 
 export const PASSWORD = 'correct horse battery'
@@ -15,7 +15,7 @@ export async function resetDatabase() {
   const result = await db.execute(sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`)
   const names = (result as unknown as { rows: { tablename: string }[] }).rows.map((r) => `"${r.tablename}"`)
   await db.execute(sql.raw(`TRUNCATE ${names.join(', ')} RESTART IDENTITY CASCADE`))
-  await db.insert(wards).values({ slug: FIRST_WARD, texting: true, listed: true })
+  await db.insert(wards).values({ slug: FIRST_WARD, texting: true, smsName: 'Test', listed: true })
   await db.insert(settings).values({
     id: 1,
     shortName: 'Test',
@@ -83,4 +83,9 @@ export function form(fields: Record<string, string | File>) {
   const data = new FormData()
   for (const [key, value] of Object.entries(fields)) data.set(key, value)
   return data
+}
+
+/** Signs phones up for a ward's texts, as if each entered a code and agreed. */
+export async function signUpPhones(mobiles: string[], extra: Partial<typeof textSignups.$inferInsert> = {}) {
+  await db.insert(textSignups).values(mobiles.map((mobile) => ({ wardId: 1, mobile, agreedAt: new Date(), ...extra })))
 }

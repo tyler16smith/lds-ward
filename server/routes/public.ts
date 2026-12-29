@@ -26,6 +26,7 @@ import { currentUser } from '../auth.ts'
 import { db, rowsOf } from '../db.ts'
 import { badRequest, conflict, forbidden, notFound, only, parse, readForm } from '../http.ts'
 import { invited } from '../outreach.ts'
+import { phoneOf } from '../phones.ts'
 import type { Limit } from '../rate-limit.ts'
 import { leaderRoute, publicRoute, rawRoute, siteRoute } from '../route.ts'
 import { allAppointmentTypes, isOverlap, leadersFreeAt, openTimesFor } from '../schedule.ts'
@@ -108,14 +109,15 @@ async function invitation(c: Context, ward: Ward) {
 type NewBooking = Pick<typeof appointments.$inferInsert, 'name' | 'phone' | 'email' | 'notes'> & {
   leaderId?: number | null
   startsAt: Date
-  textsOk?: boolean
   memberId: number | null | ReturnType<typeof memberWith>
 }
 
 async function book(
+  c: Context,
   ward: Ward,
   type: typeof appointmentTypes.$inferSelect,
-  { leaderId, startsAt, name, phone, email, notes, textsOk, memberId }: NewBooking,
+  { leaderId, startsAt, name, phone, email, notes, memberId }: NewBooking,
+  invited = false,
 ) {
   const manageToken = linkToken()
   // Someone can take the time between checking and saving. The database refuses
@@ -135,13 +137,15 @@ async function book(
         leaderId: leader.id,
         leaderName: leader.name,
         manageToken,
-        textsOk: textsOk === true && offersTexts(ward),
+        textsOk: ward.texting,
         memberId,
       })
       .onConflictDoNothing()
       .returning({ id: appointments.id })
     if (booked.length > 0) {
-      const texted = await appointmentChanged(booked[0].id, 'booked')
+      const [sent, mine] = await Promise.all([appointmentChanged(booked[0].id, 'booked'), phoneOf(c)])
+      // Only someone who showed that this phone is theirs hears whether it got a text. A link we texted shows that too.
+      const texted = sent && (invited || (mine !== null && mine === toMobile(phone)))
       return { manageToken, leaderName: leader.name, startsAt, texted }
     }
   }
@@ -259,12 +263,12 @@ export function registerPublicRoutes(app: Hono) {
     return { types, type, texts, ...(type ? await openTimesFor(type) : { leaders: [], times: [] }) }
   })
 
-  publicRoute(app, 'POST /api/appointments/book', { input: bookingInput }, async ({ body, ward }) => {
+  publicRoute(app, 'POST /api/appointments/book', { input: bookingInput }, async ({ c, body, ward }) => {
     const type = only(
       await db.select().from(appointmentTypes).where(inWard(appointmentTypes, ward, eq(appointmentTypes.id, body.typeId))),
       'That appointment type no longer exists.',
     )
-    return book(ward, type, { ...body, memberId: memberWith(ward, toMobile(body.phone)) })
+    return book(c, ward, type, { ...body, memberId: memberWith(ward, toMobile(body.phone)) })
   })
 
   // The link in a text to a list. Whoever holds it learns a first name, and nothing else about the member.
@@ -276,15 +280,13 @@ export function registerPublicRoutes(app: Hono) {
   publicRoute(app, 'POST /api/invite/:token', { input: inviteInput }, async ({ c, body, ward }) => {
     const { member, phone, type, booked } = await invitation(c, ward)
     if (booked) throw conflict('You’ve already booked this.')
-    return book(ward, type, {
+    return book(c, ward, type, {
       ...body,
       name: member.name,
       phone,
       email: member.email,
       memberId: member.id,
-      // They agreed to texts about appointments before we could send the link. They may have changed their mind since.
-      textsOk: member.textConsentAt !== null,
-    })
+    }, true)
   })
 
   // Whoever booked can see, move or cancel it with the private link they were given.
@@ -337,9 +339,7 @@ export function registerPublicRoutes(app: Hono) {
   // Anyone can send this, so it waits for a leader to add the person to the directory.
   publicRoute(app, 'POST /api/survey', {}, async ({ c, ward }) => {
     const form = await readForm(c)
-    const answers = parse(surveyInput, Object.fromEntries(form))
-    // Nobody can agree to texts from a ward that doesn't send any.
-    const payload = { ...answers, textConsent: answers.textConsent && ward.texting }
+    const payload = parse(surveyInput, Object.fromEntries(form))
     const photo = form.get('photo')
     const photoUrl = photo instanceof File && photo.size > 0 ? await saveUpload(photo) : null
     await db.insert(surveyResponses).values({ wardId: ward.id, payload, photoUrl })

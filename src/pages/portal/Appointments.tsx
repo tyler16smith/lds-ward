@@ -60,7 +60,7 @@ function BookForm({ data, onDone }: { data: Data; onDone: () => void }) {
       submitLabel="Book appointment"
       busyLabel="Booking…"
       onSave={async (form) => {
-        const { text, checked } = read(form)
+        const { text } = read(form)
         await api('POST /api/portal/appointments', {
           body: {
             typeId: Number(text('typeId')),
@@ -69,7 +69,6 @@ function BookForm({ data, onDone }: { data: Data; onDone: () => void }) {
             name: text('name'),
             phone: text('phone'),
             email: text('email'),
-            textsOk: checked('textsOk'),
           },
         })
         onDone()
@@ -91,10 +90,7 @@ function BookForm({ data, onDone }: { data: Data; onDone: () => void }) {
       <TextField label="Phone" name="phone" type="tel" autoComplete="off" required />
       <TextField label="Email" name="email" type="email" autoComplete="off" />
       {data.texts && (
-        <div>
-          <Checkbox label="Text them a confirmation and reminders" name="textsOk" />
-          <p className="text-sm text-muted">Check this only if they said yes to texts about this appointment.</p>
-        </div>
+        <p className="text-sm text-muted">If this phone is signed up for texts, it gets a confirmation and reminders.</p>
       )}
     </Form>
   )

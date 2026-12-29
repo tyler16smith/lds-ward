@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Form, Load, Notice, TextArea, TextField } from '../../components/ui'
+import { Card, Form, Load, Notice, PanelButton, Skeleton, TextArea, TextField } from '../../components/ui'
 import { api, type Response } from '../../lib/api'
 import { read } from '../../lib/forms'
 import { useSiteRequest } from '../../lib/site'
+import { useApi } from '../../lib/useApi'
 import Section from './Section'
 
 /** Without `site` the fields are empty, which is what shows while the settings load. */
@@ -93,6 +94,46 @@ function SettingsForm({
   )
 }
 
+/** Whether the ward can text. It asks here, and the site's owner answers. */
+function Texting() {
+  const request = useApi('GET /api/portal/texting')
+  return (
+    <Card>
+      <h2 className="text-2xl">Texting</h2>
+      <Load request={request} skeleton={<p className="mt-2"><Skeleton className="w-72" /></p>}>
+        {({ texting, smsName, wanted }) => (
+          <div className="mt-2 grid gap-3">
+            <p>
+              {texting ? `Your texts start with “${smsName}”.` : 'Your ward can’t text yet.'}
+              {wanted && ` You asked to text as “${wanted}”. Tyler Smith, who runs this site, will check it first.`}
+            </p>
+            <div>
+              <PanelButton label={texting ? 'Ask for another name' : wanted ? 'Change what you asked for' : 'Ask to text'} variant="secondary">
+                <Form
+                  submitLabel="Ask"
+                  onSave={async (form) => {
+                    await api('POST /api/portal/texting', { body: { smsName: read(form).text('smsName') } })
+                    request.reload()
+                  }}
+                >
+                  <TextField
+                    label="Name in texts"
+                    name="smsName"
+                    defaultValue={wanted ?? smsName ?? ''}
+                    maxLength={20}
+                    required
+                    hint="Every text starts with it, so keep it short, like “Orchard 7th”. Up to 20 characters."
+                  />
+                </Form>
+              </PanelButton>
+            </div>
+          </div>
+        )}
+      </Load>
+    </Card>
+  )
+}
+
 export default function SiteSettings() {
   const request = useSiteRequest()
   const [saved, setSaved] = useState(false)
@@ -113,6 +154,7 @@ export default function SiteSettings() {
           </>
         )}
       </Load>
+      <Texting />
     </Section>
   )
 }

@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { APPOINTMENT_TEXT_CONSENT } from '../../shared/texting.ts'
 import BookingConfirmed, { type Booked } from '../components/BookingConfirmed'
 import { StepDone, StepTitle } from '../components/BookingSteps'
 import TimePicker, { TimePickerSkeleton } from '../components/TimePicker'
-import { Button, Checkbox, Form, Load, LoadError, Page, Skeleton, TextArea, TextField } from '../components/ui'
+import { Button, Form, Load, LoadError, Page, Skeleton, TextArea, TextField } from '../components/ui'
 import { api, ApiError } from '../lib/api'
 import { formatInstant } from '../lib/dates'
 import { read } from '../lib/forms'
@@ -61,8 +60,7 @@ export default function AppointmentsPage() {
 
   async function book(form: FormData) {
     if (!type || !startsAt) throw new Error('Choose a time first.')
-    const { text, checked } = read(form)
-    const textsOk = checked('textsOk')
+    const { text } = read(form)
     try {
       const result = await api('POST /api/appointments/book', {
         body: {
@@ -73,10 +71,9 @@ export default function AppointmentsPage() {
           phone: text('phone'),
           email: text('email'),
           notes: text('notes'),
-          textsOk,
         },
       })
-      setBooked({ ...result, askedForTexts: textsOk })
+      setBooked({ ...result, offersTexts: request.last?.texts ?? false })
       window.scrollTo(0, 0)
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 409)) throw err
@@ -129,7 +126,6 @@ export default function AppointmentsPage() {
               >
                 <TextField label="Your name" name="name" autoComplete="name" required />
                 <TextField label="Phone" name="phone" type="tel" autoComplete="tel" required />
-                {request.last?.texts && <Checkbox label={APPOINTMENT_TEXT_CONSENT} name="textsOk" />}
                 <TextField label="Email" name="email" type="email" autoComplete="email" />
                 <TextArea label="Notes" name="notes" hint="Only the bishopric can read this." />
               </Form>

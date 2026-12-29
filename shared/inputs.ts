@@ -3,7 +3,7 @@ import { AREAS } from './callings.ts'
 import { MAX_IMPORT } from './memberImport.ts'
 import { BOOKING_LINK, FIRST_NAME, hasBookingLink, LAST_WEEK, REPEAT_MONTHS, unknownBlanks } from './outreach.ts'
 import { ROLES } from './permissions.ts'
-import { GENDERS, MAX_TEXT, NEEDS_MOBILE, ORGANIZATIONS, toMobile } from './texting.ts'
+import { GENDERS, MAX_TEXT, NEEDS_MOBILE, NUMBER_GROUPS, ORGANIZATIONS, TEXT_CATEGORIES, toMobile } from './texting.ts'
 import { isWardSlug } from './wards.ts'
 
 // What the API accepts. The server validates with these, and the client's types come from them.
@@ -68,40 +68,54 @@ export const inviteInput = z.object({
   notes: optional('Notes', 2000),
 })
 
-/** Checking the box needs a number we can text. */
-const canText = (booking: { textsOk?: boolean; phone: string }) => !booking.textsOk || toMobile(booking.phone) !== null
+export const bookingInput = z.object({
+  ...chosenTime,
+  typeId: id('An appointment type'),
+  name: required('Name'),
+  phone: required('Phone', 40),
+  email: optionalEmail,
+  notes: optional('Notes', 2000),
+})
 
-export const bookingInput = z
-  .object({
-    ...chosenTime,
-    typeId: id('An appointment type'),
-    name: required('Name'),
-    phone: required('Phone', 40),
-    email: optionalEmail,
-    notes: optional('Notes', 2000),
-    /** They agreed to a confirmation and reminders for this appointment. */
-    textsOk: z.boolean().optional(),
-  })
-  .refine(canText, NEEDS_MOBILE)
+const usMobile = required('Mobile number', 40).refine((phone) => toMobile(phone), NEEDS_MOBILE)
 
-export const surveyInput = z
-  .object({
-    fullName: required('Full name'),
-    phone: optional('Phone', 40),
-    email: optionalEmail,
-    birthday: optional('Birthday', 40),
-    hometown: optional('Hometown'),
-    major: optional('Major'),
-    yearInSchool: optional('Year in school'),
-    about: optional('About you', 5000),
-    gender,
-    // A checkbox: "on" when checked, and missing when not.
-    textConsent: z
-      .string()
-      .optional()
-      .transform((value) => value === 'on'),
-  })
-  .refine((survey) => !survey.textConsent || toMobile(survey.phone), NEEDS_MOBILE)
+/** Asking for a code, on the texts page. */
+export const phoneInput = z.object({ phone: usMobile })
+export const phoneCodeInput = z.object({
+  phone: usMobile,
+  code: required('Code', 20)
+    .transform((code) => code.replace(/\D/g, ''))
+    .refine((code) => code.length === 6, 'Enter the 6 digits we texted you.'),
+})
+/** Agreeing to a ward's texts. The page shows textConsent() beside the box. */
+export const textsInput = z.object({
+  agreed: z.literal(true, { error: 'Check the box to agree to texts.' }),
+  adult: z.literal(true, { error: 'Only people 18 or older can get texts.' }),
+  /** Whether it replaces their other wards. */
+  moved: z.boolean().default(false),
+})
+export const textChoicesInput = z.object({
+  offGroups: z.array(z.enum(NUMBER_GROUPS)).max(NUMBER_GROUPS.length),
+  offCategories: z.array(z.enum(TEXT_CATEGORIES)).max(TEXT_CATEGORIES.length),
+})
+
+const smsName = required('Name in texts', 20)
+/** A ward asking to text, or for another name in its texts. */
+export const askTextingInput = z.object({ smsName })
+/** The site owner's answer. */
+export const approveTextingInput = z.object({ texting: z.boolean(), smsName })
+
+export const surveyInput = z.object({
+  fullName: required('Full name'),
+  phone: optional('Phone', 40),
+  email: optionalEmail,
+  birthday: optional('Birthday', 40),
+  hometown: optional('Hometown'),
+  major: optional('Major'),
+  yearInSchool: optional('Year in school'),
+  about: optional('About you', 5000),
+  gender,
+})
 
 export const photoInput = z.object({
   activity: optional('Activity'),
@@ -215,20 +229,17 @@ const portalTime = { leaderId: id('A leader'), startsAt: dateTime('start') }
 
 export const portalMoveInput = z.object({
   ...portalTime,
-  /** Whether to text them the new time. Only people who agreed to texts get one. */
+  /** Whether to text them the new time. Only people who signed up for texts get one. */
   notify: z.boolean().default(true),
 })
 
-export const portalBookingInput = z
-  .object({
-    ...portalTime,
-    typeId: id('An appointment type'),
-    name: required('Name'),
-    phone: required('Phone', 40),
-    email: optionalEmail,
-    textsOk: z.boolean().optional(),
-  })
-  .refine(canText, NEEDS_MOBILE)
+export const portalBookingInput = z.object({
+  ...portalTime,
+  typeId: id('An appointment type'),
+  name: required('Name'),
+  phone: required('Phone', 40),
+  email: optionalEmail,
+})
 
 const message = z
   .string({ error: 'Write a message first.' })
@@ -355,15 +366,13 @@ export const memberInput = z.object({
   birthday: optional('Birthday', 40),
   gender,
   organization: optionalChoice(ORGANIZATIONS, 'Choose Elders Quorum or Relief Society.'),
-  /** Whether they've agreed to texts. Leave it out to keep what's recorded. */
-  textConsent: z.boolean().optional(),
 })
 
-/** People from a CSV. Leaves texting consent out, so a file can never say someone agreed. */
+/** People from a CSV. */
 export const memberImportInput = z.object({
   members: z
     .array(
-      memberInput.omit({ textConsent: true }).extend({
+      memberInput.extend({
         calling: optional('Calling'),
         /** Members a leader looked at and said are someone else. Anyone else who matches is skipped. */
         notTheSameAs: z.array(id('A member')).max(MAX_IMPORT).optional(),

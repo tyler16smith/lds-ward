@@ -108,7 +108,7 @@ it('never tells someone booking whether the ward knows their number', async () =
   await db.insert(leaderHours).values({ wardId: 1, leaderId: bishop.id, weekday: weekday(day), starts: '13:00', ends: '15:00' })
   await db.insert(members).values({ wardId: 1, name: 'Taylor Hidden', phone: '801-555-0003', mobile: '+18015550003' })
   const book = async (clock: string, phone: string) => {
-    const body = { typeId: type.id, startsAt: wardInstant(day, clock), name: 'Someone', phone, textsOk: true }
+    const body = { typeId: type.id, startsAt: wardInstant(day, clock), name: 'Someone', phone }
     const booked = await json('POST /api/appointments/book', { body })
     const managed = await (await call('GET', `/api/appointments/manage/${booked.manageToken}`)).json()
     return { booked, managed }

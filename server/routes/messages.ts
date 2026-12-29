@@ -3,7 +3,7 @@ import type { Hono } from 'hono'
 import { alertsInput, linkInput, readInput, replyInput } from '../../shared/inputs.ts'
 import { presidencyOf } from '../../shared/permissions.ts'
 import { sameName } from '../../shared/outreach.ts'
-import { NO_TEXT_REASONS, numberFor, whyNoReply, type NumberGroup } from '../../shared/texting.ts'
+import { isTurnedOff, NO_TEXT_REASONS, numberFor, whyNoReply, type NumberGroup } from '../../shared/texting.ts'
 import { callingsByMember } from '../callings.ts'
 import { db } from '../db.ts'
 import { conflict, notFound, only, unavailable } from '../http.ts'
@@ -12,6 +12,7 @@ import { leaderRoute } from '../route.ts'
 import { myAlerts, saveAlerts, settleAlerts, turnOffAlerts } from '../alerts.ts'
 import { heGroupMembers, members, portalUsers, textMessages, textReads, textThreads } from '../schema.ts'
 import { kindOf, readMedia } from '../bird.ts'
+import { signupFor } from '../signups.ts'
 import { textingMode, whyNotInTest } from '../sms.ts'
 import { isOptedOut, sendText } from '../texting.ts'
 import { inWard, type Ward } from '../ward.ts'
@@ -39,8 +40,6 @@ async function threadById(ward: Ward, id: number, presidency: Presidency) {
         mobile: textThreads.mobile,
         memberId: textThreads.memberId,
         name: members.name,
-        // They agreed at the number on their record, which may not be this one any more.
-        agreed: sql<boolean>`COALESCE(${members.textConsentAt} IS NOT NULL AND ${members.mobile} = ${textThreads.mobile}, false)`,
         textedUs: sql<boolean>`EXISTS (
           SELECT 1 FROM text_messages m WHERE m.thread_id = ${textThreads.id} AND m.direction = 'in' AND ${isOwn}
         )`,
@@ -68,7 +67,9 @@ async function threadById(ward: Ward, id: number, presidency: Presidency) {
   )
   const { texted, ...rest } = thread
   const group = (presidency ? null : texted) ?? numberFor(presidency)
-  return { ...rest, group, optedOut: await isOptedOut(group, thread.mobile) }
+  const [optedOut, signup] = await Promise.all([isOptedOut(group, thread.mobile), signupFor(ward, thread.mobile)])
+  const turnedOff = signup !== null && isTurnedOff(signup, group, 'direct')
+  return { ...rest, group, optedOut, agreed: signup !== null, turnedOff }
 }
 
 /** Bird's id for a text someone can see, and the files that came with it. */
@@ -202,7 +203,7 @@ export function registerMessageRoutes(app: Hono) {
 
   leaderRoute(app, 'GET /api/portal/messages/:id', 'messages', {}, async ({ id, user, ward }) => {
     const presidency = presidencyOf(user.role)
-    const { agreed, optedOut, textedUs, group: _group, ...thread } = await threadById(ward, id, presidency)
+    const { agreed, optedOut, textedUs, turnedOff, group: _group, ...thread } = await threadById(ward, id, presidency)
     // A presidency gets a name and number. Emails, callings and apartments are for those who manage members.
     const member = presidency ? null : await memberDetails(ward, thread.memberId)
     const messages = await db
@@ -223,7 +224,7 @@ export function registerMessageRoutes(app: Hono) {
       .where(inWard(textMessages, ward, eq(textMessages.threadId, id), wasKept, ownTexts(presidency)))
       .orderBy(desc(at), desc(textMessages.id))
       .limit(MOST_MESSAGES)
-    return { ...thread, member, messages: messages.reverse(), blocked: whyNoReply({ agreed, optedOut, textedUs }) ?? whyNotInTest(ward, thread.mobile) }
+    return { ...thread, member, messages: messages.reverse(), blocked: whyNoReply({ agreed, optedOut, textedUs, turnedOff }) ?? whyNotInTest(ward, thread.mobile) }
   })
 
   leaderRoute(app, 'POST /api/portal/messages/:id', 'messages', { input: replyInput }, async ({ id, body, user, ward }) => {
@@ -238,6 +239,8 @@ export function registerMessageRoutes(app: Hono) {
       mobile: thread.mobile,
       body: body.body,
       kind: 'person',
+      // Someone who texted us gets an answer even with direct messages off.
+      category: thread.textedUs ? null : 'direct',
       talking: true,
       authorId: user.id,
       organization: presidency,

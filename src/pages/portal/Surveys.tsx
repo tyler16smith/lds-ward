@@ -8,7 +8,6 @@ type Survey = Response<'GET /api/portal/surveys'>[number]
 
 const questions = [
   { name: 'phone', label: 'Phone' },
-  { name: 'textConsent', label: 'Texts' },
   { name: 'email', label: 'Email' },
   { name: 'gender', label: 'Gender' },
   { name: 'birthday', label: 'Birthday' },
@@ -19,7 +18,6 @@ const questions = [
 ] as const
 
 function answerTo(name: (typeof questions)[number]['name'], { payload }: Survey) {
-  if (name === 'textConsent') return payload.textConsent && 'Agreed to get texts'
   if (name === 'gender') return payload.gender && GENDER_LABELS[payload.gender]
   if (name === 'birthday') return payload.birthday && formatBirthday(payload.birthday)
   return payload[name]

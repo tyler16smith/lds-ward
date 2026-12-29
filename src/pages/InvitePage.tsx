@@ -37,7 +37,7 @@ function ChooseTime({ token, invite, onBooked }: { token: string; invite: Invite
         token,
         body: { leaderId: choice.leaderId ?? null, startsAt, notes: text('notes') },
       })
-      onBooked({ ...result, askedForTexts: request.last?.texts ?? false })
+      onBooked({ ...result, offersTexts: request.last?.texts ?? false })
       window.scrollTo(0, 0)
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 409)) throw err
@@ -79,7 +79,7 @@ function ChooseTime({ token, invite, onBooked }: { token: string; invite: Invite
             onSave={book}
           >
             <TextArea label="Notes" name="notes" hint="Only the bishopric can read this." />
-            {/* No box here, unlike /appt: lists only go to people who already agreed to texts about appointments. */}
+            {/* Lists only go to people who signed up for texts. */}
             {request.last?.texts && (
               <p className="text-sm text-muted">
                 We’ll text you a confirmation and reminders, unless you’ve stopped our texts. Reply STOP any time to stop them.

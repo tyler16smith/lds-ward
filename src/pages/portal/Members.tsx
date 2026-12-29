@@ -8,10 +8,9 @@ import {
   type NoTextReason,
   type Organization,
 } from '../../../shared/texting.ts'
-import { wardDate } from '../../../shared/time.ts'
 import { Button, ConfirmButton, EmptyState, List, ListItem, Load, MediaButton, Notice, PanelButton, Skeleton, SkeletonList, TextField } from '../../components/ui'
 import { api, type Response } from '../../lib/api'
-import { formatBirthday, formatDate } from '../../lib/dates'
+import { formatBirthday } from '../../lib/dates'
 import { useApi } from '../../lib/useApi'
 import { Filter } from './Filter'
 import { ImportMembers } from './ImportMembers'
@@ -26,11 +25,12 @@ type Group = 'all' | Organization | 'none'
 type Texting = 'all' | 'ok' | NoTextReason
 type Called = 'all' | 'yes' | 'no'
 
+// What whyNoText() can say here. The others depend on the text or the site.
+const SHOWN_REASONS: NoTextReason[] = ['no_consent', 'opted_out', 'no_number', 'unreadable']
+
 function textingLine(member: Member) {
   const reason = whyNoText(member)
-  if (reason) return `Can’t be texted: ${NO_TEXT_REASONS[reason]}`
-  const how = member.textConsentSource === 'survey' ? 'on the survey' : `recorded by ${member.consentRecordedBy ?? 'a leader'}`
-  return `Agreed to texts ${formatDate(wardDate(new Date(member.textConsentAt!)), { weekday: undefined, year: 'numeric' })}, ${how}`
+  return reason ? `Can’t be texted: ${NO_TEXT_REASONS[reason]}` : 'Signed up for texts'
 }
 
 function MemberList({ members, search, reload }: { members: Member[]; search: string; reload: () => void }) {
@@ -65,7 +65,7 @@ function MemberList({ members, search, reload }: { members: Member[]; search: st
           options={[
             { value: 'all' as const, label: 'Any texting' },
             { value: 'ok' as const, label: 'Can be texted' },
-            ...(Object.keys(NO_TEXT_REASONS) as NoTextReason[]).map((value) => ({ value, label: NO_TEXT_REASONS[value] })),
+            ...SHOWN_REASONS.map((value) => ({ value, label: NO_TEXT_REASONS[value] })),
           ].map((o) => ({ ...o, count: grouped.filter((m) => isCalled(m, called) && hasTexting(m, o.value)).length }))}
         />
         <Filter<Called>

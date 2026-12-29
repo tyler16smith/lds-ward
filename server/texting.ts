@@ -12,6 +12,7 @@ import {
   toMobile,
   type NumberGroup,
   type Organization,
+  type TextCategory,
   type TextStatus,
 } from '../shared/texting.ts'
 import { bookedText, cancelledText, movedText, reminderText } from '../shared/appointmentTexts.ts'
@@ -23,6 +24,7 @@ import { db, rowsOf } from './db.ts'
 import { stage } from './host.ts'
 import { limit, type Limit } from './rate-limit.ts'
 import { appointments, leaders, settings, textMessages, textStops, textThreads, wards } from './schema.ts'
+import { whyNotSignedUp } from './signups.ts'
 import { canText, isReal, sendSms } from './sms.ts'
 import { inWard, wardColumns, wardUrl, type Ward } from './ward.ts'
 
@@ -79,6 +81,15 @@ export async function isOptedOut(group: NumberGroup, mobile: string) {
     .from(textStops)
     .where(and(eq(textStops.group, group), eq(textStops.mobile, mobile), eq(textStops.stopped, true)))
   return rows.length > 0
+}
+
+/** Which of our numbers a phone replied STOP to. */
+export async function stoppedGroups(mobile: string) {
+  const rows = await db
+    .select({ group: textStops.group })
+    .from(textStops)
+    .where(and(eq(textStops.mobile, mobile), eq(textStops.stopped, true)))
+  return rows.map((r) => r.group)
 }
 
 /** Everyone in a ward's conversations who replied STOP, as "group number". */
@@ -222,16 +233,23 @@ async function withIntro(ward: WardId, threadId: number, body: string, group: Nu
   return before ? signedText(group, body) : firstText(site?.wardName ?? 'your ward', group, body)
 }
 
+/** Why a text can't go to someone right now, whoever is asking, or null if it can. */
+export async function whyNotNow(ward: Ward, mobile: string, group: NumberGroup, category: TextCategory | null) {
+  if (!canText(ward, mobile)) return 'stopped' as const
+  if (await isOptedOut(group, mobile)) return 'opted_out' as const
+  return whyNotSignedUp(ward, mobile, group, category)
+}
+
 /**
- * Sends one text now. The caller checks that the person agreed. This refuses numbers that
- * replied STOP, or that aren't on the list while the real site is testing, whoever asks, and returns null for them. It also returns null if this person's
- * text for a list was already saved.
+ * Sends one text now. Returns null if it can't: they haven't signed up, turned these off or replied STOP, the ward
+ * can't text, or this person's text for a list was already saved.
  */
 export async function sendText({
   ward,
   mobile,
   body,
   talking = false,
+  asWritten = false,
   group,
   ...about
 }: {
@@ -240,16 +258,22 @@ export async function sendText({
   body: string
   /** A leader typing in a conversation. */
   talking?: boolean
+  /** Already says who it's from and how to stop. */
+  asWritten?: boolean
   /** The number it goes from, if it isn't the organization's usual one. */
   group?: NumberGroup
 } & Pick<
   typeof textMessages.$inferInsert,
   'kind' | 'authorId' | 'appointmentId' | 'recipientId'
-> & { organization: Organization | null }) {
+> & {
+  organization: Organization | null
+  /** What it's about. Null goes to everyone who signed up, like an answer to someone who texted us. */
+  category: TextCategory | null
+}) {
   const from = group ?? numberFor(about.organization)
-  if (!canText(ward, mobile) || (await isOptedOut(from, mobile))) return null
+  if (await whyNotNow(ward, mobile, from, about.category)) return null
   const threadId = await openThread(ward, mobile)
-  const text = await withIntro(ward, threadId, body, from, talking)
+  const text = asWritten ? body : await withIntro(ward, threadId, body, from, talking)
   // Saved first, so a text that goes out always shows in the conversation.
   const [row] = await db
     .insert(textMessages)
@@ -302,7 +326,8 @@ async function sendClaimed(id: number) {
   const group = text.numberGroup ?? numberFor(text.organization)
   const late = sendAt !== null && Date.now() - sendAt.getTime() > LATEST[reminder ?? 'other']
   const pointless = reminder !== null && (!appointment?.startsAt || appointment.status !== 'booked' || !appointment.textsOk || appointment.startsAt <= new Date())
-  const stop = !canText(ward, mobile) ? 'stopped' : (await isOptedOut(group, mobile)) ? OPTED_OUT : late || pointless ? 'too_late' : null
+  const why = await whyNotNow(ward, mobile, group, text.category)
+  const stop = why === 'opted_out' ? OPTED_OUT : (why ?? (late || pointless ? 'too_late' : null))
   if (stop) {
     // A reminder that never went isn't worth showing. Anything else was meant to be read, so a leader sees that it wasn't.
     await moveForward(isText(id), reminder ? { status: 'cancelled' } : { status: 'failed', error: stop })
@@ -349,10 +374,10 @@ export async function scheduleReminders(id: number) {
   const { appointment, organization, ward } = row
   const { startsAt, status, textsOk, phone } = appointment
   const mobile = toMobile(phone)
-  if (!startsAt || status !== 'booked' || !textsOk || !mobile || !canText(ward, mobile)) return 0
+  if (!startsAt || status !== 'booked' || !textsOk || !mobile) return 0
   const wanted = remindersFor(startsAt)
   const group = numberFor(organization)
-  if (wanted.length === 0 || (await isOptedOut(group, mobile))) return 0
+  if (wanted.length === 0 || (await whyNotNow(ward, mobile, group, 'appointments'))) return 0
 
   const threadId = await openThread(ward, mobile)
   const had = await db
@@ -373,8 +398,8 @@ export async function scheduleReminders(id: number) {
     // Only if the appointment is still at this time. Someone may have moved it a moment ago,
     // and the index on reminders stops two of the same.
     const saved = await db.execute(sql`
-      INSERT INTO text_messages (ward_id, thread_id, direction, body, kind, reminder, appointment_id, organization, number_group, status, send_at)
-      SELECT ward_id, ${threadId}::int, 'out', ${body}::text, 'automatic', ${reminder}::text, id,
+      INSERT INTO text_messages (ward_id, thread_id, direction, body, kind, category, reminder, appointment_id, organization, number_group, status, send_at)
+      SELECT ward_id, ${threadId}::int, 'out', ${body}::text, 'automatic', 'appointments', ${reminder}::text, id,
         (SELECT organization FROM leaders WHERE leaders.id = leader_id), ${group}::text, 'waiting', ${sendAt.toISOString()}::timestamptz
       FROM appointments
       WHERE id = ${id} AND status = 'booked' AND texts_ok AND starts_at = ${startsAt.toISOString()}::timestamptz
@@ -386,7 +411,7 @@ export async function scheduleReminders(id: number) {
   return scheduled
 }
 
-/** Adds reminders that are missing, because one failed or texting was off when the appointment was booked. */
+/** Adds reminders that are missing, because one failed, or texting was off or they hadn't signed up when they booked. */
 export async function scheduleMissingReminders() {
   const rows = await db
     .select({ id: appointments.id })
@@ -468,7 +493,7 @@ export async function appointmentChanged(
     if (!mobile) return false
 
     const { event, text } = wording(ward, change, appointment, appointment.startsAt, await wardAddress(ward))
-    const mayText = appointment.textsOk && canText(ward, mobile) && !(await isOptedOut(numberFor(organization), mobile))
+    const mayText = appointment.textsOk && !(await whyNotNow(ward, mobile, numberFor(organization), 'appointments'))
     if (mayText) await openThread(ward, mobile)
     // The line shows only in a conversation that exists. Booking alone doesn't start one.
     await db.execute(sql`
@@ -483,7 +508,7 @@ export async function appointmentChanged(
       await db.update(appointments).set({ textsOk: false }).where(eq(appointments.id, id))
       return false
     }
-    const status = notify && allowed ? await sendText({ ward, mobile, body: text, kind: 'automatic', appointmentId: id, organization }) : null
+    const status = notify && allowed ? await sendText({ ward, mobile, body: text, kind: 'automatic', category: 'appointments', appointmentId: id, organization }) : null
     if (change !== 'cancelled') await scheduleReminders(id)
     return status !== null && status !== 'failed' && status !== 'unknown'
   } catch (err) {

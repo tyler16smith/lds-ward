@@ -11,6 +11,7 @@ import { registerPortalRoutes } from './routes/portal.ts'
 import { registerPublicRoutes } from './routes/public.ts'
 import { registerScheduleRoutes } from './routes/schedules.ts'
 import { registerServiceRoutes } from './routes/services.ts'
+import { registerTextRoutes } from './routes/texts.ts'
 
 export const app = new Hono()
 
@@ -48,4 +49,5 @@ registerScheduleRoutes(app)
 registerCalendarRoutes(app)
 registerMessageRoutes(app)
 registerOutreachRoutes(app)
+registerTextRoutes(app)
 registerServiceRoutes(app)

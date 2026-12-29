@@ -57,6 +57,8 @@ Remove the Vercel packages and `vercel.json` in a later deploy.
 
 ## Phase 2: Numbers, verified phones, consent and opt-outs
 
+Built. `CLAUDE.md` has the rules that came out of it.
+
 **Numbers**
 
 | Group | Label for members | Label in the portal |

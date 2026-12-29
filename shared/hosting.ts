@@ -52,4 +52,4 @@ export function redirectFrom({ pathname, search }: URL, redirects = REDIRECTS) {
 export const isBookingLink = (pathname: string) => /^(\/[^/]+)?\/b\//.test(pathname)
 
 /** The front page's file has the pitch to leaders in its link preview. Every ward page uses the other one. */
-export const pageFor = (pathname: string) => (['/', '/start', '/demo'].includes(pathname) ? '/index.html' : '/ward.html')
+export const pageFor = (pathname: string) => (['/', '/start', '/demo', '/texts'].includes(pathname) ? '/index.html' : '/ward.html')

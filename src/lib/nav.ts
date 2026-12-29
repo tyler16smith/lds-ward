@@ -17,6 +17,7 @@ import {
   Lock,
   Megaphone,
   MessageSquare,
+  MessageSquareLock,
   Send,
   Settings,
   Smile,
@@ -63,7 +64,7 @@ export const memberMenu: NavGroup[] = [
       },
       { to: '/hegroups', label: 'Home evening', icon: UsersRound },
       { to: '/callings', label: 'Ward leaders', icon: HeartHandshake },
-      { to: '/welcome', label: 'New here?', icon: DoorOpen, also: ['/survey'] },
+      { to: '/welcome', label: 'New here?', icon: DoorOpen, also: ['/survey', '/texts'] },
     ],
   },
 ]
@@ -89,6 +90,7 @@ export type PortalSlug =
   | 'schedules'
   | 'settings'
   | 'signups'
+  | 'text-wards'
 
 /**
  * `needs` lists who sees it: any one of these is enough. The server checks again on every request.
@@ -138,6 +140,7 @@ const leaderGroups: { title?: string; items: LeaderItem[] }[] = [
     title: 'Settings',
     items: [
       portal('settings', 'Site settings', Settings, 'settings'),
+      portal('text-wards', 'Wards that text', MessageSquareLock, 'text_wards'),
       portal('accounts', 'Portal accounts', KeyRound, 'accounts'),
       { ...portal('my-alerts', 'Your text alerts', BellRing, 'messages'), texting: true },
       portal('my-calendar', 'Your calendar', CalendarSync, 'appointments'),

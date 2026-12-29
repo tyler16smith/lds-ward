@@ -4,6 +4,7 @@ import { Spinner } from './components/ui'
 import { lazyPage } from './lib/lazyPage'
 
 // Someone at their own ward's site never sees these, so they don't download them.
+const FindTextsPage = lazyPage(() => import('./pages/FindTextsPage'))
 const LandingPage = lazyPage(() => import('./pages/LandingPage'))
 const OldAddressPage = lazyPage(() => import('./pages/OldAddressPage'))
 const StartWardPage = lazyPage(() => import('./pages/StartWardPage'))
@@ -15,6 +16,7 @@ export default function OutsideWard() {
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/start" element={<StartWardPage />} />
+        <Route path="/texts" element={<FindTextsPage />} />
         <Route path="*" element={<OldAddressPage />} />
       </Routes>
     </Suspense>

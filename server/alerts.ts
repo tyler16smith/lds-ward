@@ -233,29 +233,29 @@ export async function settleAlerts(ward: Ward, userId: number) {
 }
 
 /**
- * Whether this text is a leader answering an alert, which would otherwise look like a text to the ward.
- * It is if the last thing this number sent them was an alert. `say` is what to tell them, or null after a "thanks".
+ * Whether this text is a leader answering an alert, in any ward because the number doesn't say which. It
+ * would otherwise look like a text to the ward. It is if the last thing this number sent them was an alert. `say` is what to tell them, or null after a "thanks".
  */
-export async function answeredAlert(ward: Ward, group: NumberGroup, mobile: string, body: string | null) {
+export async function answeredAlert(group: NumberGroup, mobile: string, body: string | null) {
   const leaders = await db
-    .select({ role: portalUsers.role })
+    .select({ role: portalUsers.role, ward: wardColumns })
     .from(portalUsers)
+    .innerJoin(wards, eq(wards.id, portalUsers.wardId))
     .where(
-      inWard(
-        portalUsers,
-        ward,
+      and(
         eq(portalUsers.alertMobile, mobile),
         isNotNull(portalUsers.alertsOkAt),
         sql`${portalUsers.alertedAt} > now() - make_interval(days => ${ANSWER_DAYS}::int)`,
         sql`NOT EXISTS (
           SELECT 1 FROM text_messages t JOIN text_threads h ON h.id = t.thread_id
-          WHERE h.ward_id = ${ward.id} AND h.mobile = ${mobile} AND t.direction = 'out'
+          WHERE h.mobile = ${mobile} AND t.direction = 'out'
             AND t.number_group = ${group} AND t.status NOT IN ('failed', 'waiting', 'cancelled')
             AND COALESCE(t.send_at, t.created_at) BETWEEN ${portalUsers.alertedAt} AND now()
         )`,
       ),
     )
-  if (!leaders.some(({ role }) => numberFor(presidencyOf(role)) === group)) return null
+  const found = leaders.find(({ role }) => numberFor(presidencyOf(role)) === group)
+  if (!found) return null
   if (body !== null && isQuickAnswer(body, null)) return { say: null }
-  return { say: isReal(mobile) ? wrongWayText(wardUrl(ward, '/portal/messages')) : null }
+  return { say: isReal(mobile) ? wrongWayText(wardUrl(found.ward, '/portal/messages')) : null }
 }

@@ -23,6 +23,8 @@ export const PERMISSIONS = [
   'schedules',
   'settings',
   'signups',
+  /** Saying which wards may text, and what their texts call them. Only the site's owner. */
+  'text_wards',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
@@ -47,7 +49,7 @@ const PRESIDENCY: readonly Permission[] = ['appointments', 'messages', 'schedule
 
 // Appointments can hold private notes to the bishop. Secretaries schedule, but only the bishopric reads the notes.
 const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
-  bishopric: PERMISSIONS,
+  bishopric: PERMISSIONS.filter((permission) => permission !== 'text_wards'),
   secretary: [
     'announcements',
     'appointment_types',

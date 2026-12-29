@@ -6,9 +6,9 @@ import { settings, wardOldSlugs, wards } from './schema.ts'
 import { appUrl } from './host.ts'
 
 /** The ward a request is for. */
-export type Ward = Pick<typeof wards.$inferSelect, 'id' | 'slug' | 'texting'>
+export type Ward = Pick<typeof wards.$inferSelect, 'id' | 'slug' | 'texting' | 'smsName'>
 
-export const wardColumns = { id: wards.id, slug: wards.slug, texting: wards.texting }
+export const wardColumns = { id: wards.id, slug: wards.slug, texting: wards.texting, smsName: wards.smsName }
 
 /**
  * Only this ward's rows, and any other conditions. Every query on a ward-owned table uses it,
@@ -30,14 +30,11 @@ export async function wardById(id: number): Promise<Ward> {
   return only(await db.select(wardColumns).from(wards).where(eq(wards.id, id)), 'We couldn’t find that ward.')
 }
 
-/** The ward whose number people text. The database allows only one. */
-export async function textingWard(): Promise<Ward | null> {
-  const [ward] = await db.select(wardColumns).from(wards).where(eq(wards.texting, true))
-  return ward ?? null
-}
-
 export const settingsOf = async (ward: Pick<Ward, 'id'>) =>
   only(await db.select().from(settings).where(eq(settings.id, ward.id)), 'This ward isn’t set up yet.')
+
+/** What a ward's texts call it. */
+export const smsNameOf = (ward: Pick<Ward, 'smsName'>) => ward.smsName ?? 'your ward'
 
 /** The full address of one of a ward's pages, for texts, calendars and other places outside the site. */
 export const wardUrl = (ward: Pick<Ward, 'slug'>, path: string) => `${appUrl()}/${ward.slug}${path}`

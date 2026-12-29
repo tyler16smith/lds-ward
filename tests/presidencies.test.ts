@@ -19,7 +19,7 @@ import {
 } from '../server/schema.ts'
 import { addDays, wardInstant, wardToday, weekday } from '../shared/time.ts'
 import { startBird, textIn } from './bird.ts'
-import { addAccount, call, json, leader, resetDatabase, signIn } from './helpers.ts'
+import { addAccount, call, json, leader, resetDatabase, signIn, signUpPhones } from './helpers.ts'
 
 const DAY = addDays(wardToday(), 7)
 const at = (clock: string) => wardInstant(DAY, clock)
@@ -49,9 +49,10 @@ async function setUp() {
     { wardId: 1, slug: 'eq', name: 'Elders Quorum ministering', minutes: 30 },
     { wardId: 1, slug: 'rs', name: 'Relief Society ministering', minutes: 30 },
   ])
+  await signUpPhones([SAM, ANN, '+18015550103'])
   await db.insert(members).values([
-    { wardId: 1, name: 'Sam Lee', phone: '801-555-0101', mobile: SAM, email: 'sam@example.com', organization: 'elders_quorum', gender: 'man', textConsentAt: new Date() },
-    { wardId: 1, name: 'Ann Poe', phone: '801-555-0102', mobile: ANN, organization: 'relief_society', gender: 'woman', textConsentAt: new Date() },
+    { wardId: 1, name: 'Sam Lee', phone: '801-555-0101', mobile: SAM, email: 'sam@example.com', organization: 'elders_quorum', gender: 'man' },
+    { wardId: 1, name: 'Ann Poe', phone: '801-555-0102', mobile: ANN, organization: 'relief_society', gender: 'woman' },
   ])
   for (const id of [1, 2, 3]) {
     await db.insert(appointmentTypeLeaders).values({ wardId: 1, typeId: id, leaderId: id })
@@ -107,7 +108,7 @@ describe('a presidency’s appointments and schedules', () => {
   it('refuse every change to someone else’s', async () => {
     const { bishop, eq: elders, rs, list } = await setUp()
     // Lists and conversations 1, 2 and 3 belong to the bishop, elders and sisters too.
-    await db.insert(members).values({ wardId: 1, name: 'Third Person', mobile: '+18015550103', phone: '801-555-0103', textConsentAt: new Date() })
+    await db.insert(members).values({ wardId: 1, name: 'Third Person', mobile: '+18015550103', phone: '801-555-0103' })
     await list(bishop, [3], null)
     await list(elders, [1], null)
     await list(rs, [2], null)
@@ -272,7 +273,7 @@ describe('a presidency’s texts', () => {
     const book = (id: number, clock: string) =>
       call('POST', '/api/portal/appointments', {
         cookie: bishop,
-        body: { typeId: id, leaderId: id, startsAt: at(clock).toISOString(), name: 'Sam Lee', phone: '801-555-0101', textsOk: true },
+        body: { typeId: id, leaderId: id, startsAt: at(clock).toISOString(), name: 'Sam Lee', phone: '801-555-0101' },
       })
     await book(1, '15:00')
     expect(await threads(elders)).toEqual([])

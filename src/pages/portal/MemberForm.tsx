@@ -1,15 +1,14 @@
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import {
   GENDER_LABELS,
   GENDERS,
   ORGANIZATION_LABELS,
   organizationFor,
   ORGANIZATIONS,
-  toMobile,
   type Gender,
   type Organization,
 } from '../../../shared/texting.ts'
-import { Checkbox, Form, TextField } from '../../components/ui'
+import { Form, TextField } from '../../components/ui'
 import { Select } from '../../components/ui/dropdowns'
 import { api, type Response } from '../../lib/api'
 import { read } from '../../lib/forms'
@@ -30,13 +29,11 @@ export function MemberForm({
 }) {
   // Kept once they're added, so saving again after onDone fails doesn't add them twice.
   const savedId = useRef(member?.id)
-  // They agreed at the old number, so a new one starts unchecked.
-  const [newNumber, setNewNumber] = useState(false)
   return (
     <Form
       submitLabel={member ? 'Save member' : 'Add member'}
       onSave={async (form) => {
-        const { text, checked, choice } = read(form)
+        const { text, choice } = read(form)
         const gender = choice<Gender | ''>('gender')
         const body = {
           name: text('name'),
@@ -45,7 +42,6 @@ export function MemberForm({
           birthday: text('birthday'),
           gender,
           organization: choice<Organization | ''>('organization') || organizationFor(gender || null),
-          textConsent: checked('textConsent'),
         }
         if (savedId.current) await api('PUT /api/portal/members/:id', { id: savedId.current, body })
         else savedId.current = (await api('POST /api/portal/members', { body })).id
@@ -58,7 +54,7 @@ export function MemberForm({
         name="phone"
         type="tel"
         defaultValue={member?.phone ?? phone ?? ''}
-        onChange={(e) => setNewNumber(Boolean(member) && toMobile(e.target.value) !== member?.mobile)}
+        hint="Only they can sign up for texts, on the site’s Texts page."
       />
       <TextField label="Email" name="email" type="email" defaultValue={member?.email ?? ''} />
       <TextField
@@ -87,18 +83,6 @@ export function MemberForm({
           ...ORGANIZATIONS.map((value) => ({ value, label: ORGANIZATION_LABELS[value] })),
         ]}
       />
-      <div>
-        <Checkbox
-          key={String(newNumber)}
-          label="They agreed to get texts from the ward"
-          name="textConsent"
-          defaultChecked={Boolean(member?.textConsentAt) && !newNumber}
-        />
-        <p className="text-sm text-muted">
-          Check this only if they told you so. Your name and the date are saved with it. If you change their number, the
-          box clears, because they need to agree again.
-        </p>
-      </div>
     </Form>
   )
 }

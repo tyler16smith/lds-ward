@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { settled } from '../server/after.ts'
@@ -8,7 +9,6 @@ import * as t from '../server/schema.ts'
 import { saveUpload } from '../server/uploads.ts'
 import type { ApiKey, SessionUser } from '../shared/contract.ts'
 import type { SurveyPayload } from '../shared/inputs.ts'
-import { textConsent } from '../shared/texting.ts'
 import { addDays, wardInstant, wardToday, weekday } from '../shared/time.ts'
 import { FIRST_WARD, isSitePath, isWardSlug, suggestSlug } from '../shared/wards.ts'
 import { bird, startBird, textIn } from './bird.ts'
@@ -19,6 +19,8 @@ const DAY = addDays(wardToday(), 7)
 const at = (clock: string) => wardInstant(DAY, clock)
 const SAM = '+18015550100'
 const PICTURE = 'smf_a'
+const PHONE = 'a phone session'
+const addMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000)
 const token = (ward: number) => `${'t'.repeat(15)}${ward}`
 
 /**
@@ -32,6 +34,8 @@ async function setUp() {
     id: 2, wardName: 'Ward2', shortName: 'Ward2', city: 'Ward2', stakeName: 'Ward2', tagline: 'Ward2', sacramentTime: '9:00 AM',
     secondHourTime: '10:00 AM', address: 'Ward2', mapsQuery: 'Ward2', welcomeLetter: 'Ward2',
   })
+  // A phone belongs to a person, so it isn't in either ward.
+  await db.insert(t.phoneSessions).values({ idHash: createHash('sha256').update(PHONE).digest('base64url'), mobile: SAM, expiresAt: addMinutes(60) })
   const urls: string[] = []
   for (const wardId of [1, 2]) {
     const name = `Ward${wardId}`
@@ -48,13 +52,15 @@ async function setUp() {
     // The same person, with the same number, in both.
     const url = await saveUpload(png(name))
     urls.push(url!)
-    await db.insert(t.members).values({ wardId, name, phone: '801-555-0100', mobile: SAM, birthday: '2000-01-01', photoUrl: url, textConsentAt: new Date() })
+    await db.insert(t.members).values({ wardId, name, phone: '801-555-0100', mobile: SAM, birthday: '2000-01-01', photoUrl: url})
+    await db.insert(t.textSignups).values({ wardId, mobile: SAM, agreedAt: new Date() })
+    await db.insert(t.textConsents).values({ wardId, mobile: SAM, source: 'texts_page', wording: name, adult: true, choices: { offGroups: [], offCategories: [], moved: false }, at: new Date() })
     await db.insert(t.appointments).values({
       wardId, typeId: id, leaderId: id, leaderName: name, startsAt: at('13:00'), endsAt: at('13:30'), name, phone: '801-555-0100',
       memberId: id, manageToken: token(wardId), notes: name,
     })
     await db.insert(t.sacramentPrograms).values({ wardId, date: DAY, presiding: name, published: true })
-    await db.insert(t.surveyResponses).values({ wardId, payload: { fullName: name, textConsent: false } as SurveyPayload })
+    await db.insert(t.surveyResponses).values({ wardId, payload: { fullName: name } as SurveyPayload })
     await db.insert(t.prayerRequests).values({ wardId, name })
     await db.insert(t.dateNights).values({ wardId, host: name, activity: name, guySpots: 5, girlSpots: 5, meetAt: name, manageToken: token(wardId) })
     await db.insert(t.dateNightSignups).values({ wardId, dateNightId: id, name, gender: 'guy' })
@@ -116,6 +122,11 @@ async function forgetful(queries: string[]) {
     /^select "id", "name", "calling" from "leaders" where "leaders"\."id" = \$1$/, // The leader an account is.
     /^update "google_calendars"/, // Reading when leaders are busy, by the same kind of id.
     /from "google_calendars"/, // One person's own calendar connection, or a leader's by an id already checked.
+    // A phone belongs to a person who can be in several wards. These find that person's own wards, to route their text.
+    /from "text_signups" inner join "wards" .* where \("text_signups"\."mobile" = /,
+    // Moving to a ward leaves the person's others, and STOP covers every ward, because they share the numbers.
+    /UPDATE text_signups SET left_at = .* WHERE \$\d+::boolean AND mobile = .* AND ward_id <> /s,
+    /^update "text_messages" set "status" = \$1 where \(\("text_messages"\."thread_id" in \(select "id" from "text_threads" where "text_threads"\."mobile" = /,
     /from "calendar_feeds"/, // The same, for their private link.
   ]
   return queries.filter((query) => {
@@ -198,16 +209,27 @@ const withIds: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'DELETE /api/portal/rsvp/:id': () => undefined,
 }
 
+/** A code for the phone, for the route that checks one. */
+let code: string | null = null
+
 /** What to send each route that has no id in its address but changes something. */
 const others: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'POST /api/appointments/book': (id) => ({ ...booking, typeId: id, leaderId: id }),
   'POST /api/survey': () => form({ fullName: 'Jo' }),
+  'POST /api/texts/code': () => ({ phone: '801-555-0100' }),
+  'POST /api/texts/verify': () => ({ phone: '801-555-0100', code }),
+  'POST /api/texts/agree': () => ({ agreed: true, adult: true }),
+  'PUT /api/texts': () => ({ offGroups: ['ward'], offCategories: ['direct'] }),
+  'POST /api/texts/stop': () => undefined,
+  'POST /api/texts/leave': () => undefined,
+  'POST /api/texts/signout': () => undefined,
   'POST /api/prayer': () => ({ name: 'Jo' }),
   'POST /api/datenight': () => ({ host: 'Jo', activity: 'Games', guySpots: 1, girlSpots: 1, meetAt: 'Here' }),
   'POST /api/photos': () => form({ photo: png('new') }),
   'POST /api/rides': () => ({ kind: 'offer', name: 'Jo', destination: 'There', whenText: 'Now', seats: 1 }),
   'POST /api/musical': () => ({ name: 'Jo', piece: 'Song' }),
   'POST /api/rsvp': (id) => ({ eventId: id, name: 'Jo', attending: true }),
+  'POST /api/portal/texting': () => ({ smsName: 'New' }),
   'POST /api/portal/accounts': (id) => ({ name: 'Jo', email: 'jo@example.com', role: 'clerk', password: 'a long temporary one', leaderId: id }),
   'POST /api/portal/announcements': () => ({ body: 'Hi' }),
   'POST /api/portal/appointments': (id) => ({ ...booking, typeId: id, leaderId: id }),
@@ -241,13 +263,15 @@ async function withPictures() {
   bird.files = { [PICTURE]: ['image/png', 'picture'] }
 }
 
-const wardRoutes = routes.filter((route) => !isSitePath(route.key.split(' ')[1]))
+// Saying which wards may text is about every ward, and only the site's owner can. tests/texts.test.ts covers it.
+const wardRoutes = routes.filter((route) => !isSitePath(route.key.split(' ')[1]) && route.access !== 'text_wards')
 /** Calls a route with one ward's id or token, from any ward's address. */
 function send(key: ApiKey, id: number, options: { cookie?: string; ward?: string }) {
   const [method, path] = key.split(' ')
   const filled = path.replace(':id', String(id)).replace(':token', token(id))
   const query = /^DELETE \/api\/(datenight|rides)\//.test(key) ? `?token=${token(id)}` : key.includes('slots') ? '?type=bishop' : key.endsWith('/file') ? `?file=${PICTURE}` : ''
-  return call(method, filled + query, { ...options, body: (withIds[key] ?? others[key])?.(id) })
+  const cookie = path.startsWith('/api/texts') ? `phone_session=${PHONE}` : options.cookie
+  return call(method, filled + query, { ...options, cookie, body: (withIds[key] ?? others[key])?.(id) })
 }
 
 // Adding a route means adding it to one of the lists above, so nobody forgets the other wards.
@@ -292,6 +316,7 @@ describe('a ward', () => {
 
   it.each(Object.keys(others) as ApiKey[])('changes only itself: %s', async (key) => {
     const { cookies } = await setUp()
+    if (key === 'POST /api/texts/verify') code = (await json('POST /api/texts/code', { body: { phone: '801-555-0100' } })).code
     const two = await everythingIn(2)
     const cookie = key.includes('/portal/') ? cookies[0] : undefined
     globalThis.queryLog = []
@@ -322,8 +347,8 @@ describe('a ward', () => {
       // Most show something of their own, so this isn't passing because they're all empty.
       const quiet = reads.map(({ key }) => key).filter((key) => !seen.includes(key))
       // Someone's alerts are only about themselves.
-      const own = ['GET /api/portal/my-alerts']
-      expect(quiet).toEqual(ward === 1 ? ['GET /api/site', ...own] : own)
+      const own = ['GET /api/portal/my-alerts', 'GET /api/portal/texting', 'GET /api/texts']
+      expect(quiet.sort()).toEqual((ward === 1 ? ['GET /api/site', ...own] : own).sort())
     }
   })
 
@@ -473,14 +498,13 @@ describe('texting', () => {
     expect((await json('GET /api/site', { ward: SECOND_WARD })).texting).toBe(false)
     expect((await json('GET /api/portal/messages', at2)).mode).toBe('off')
     expect((await call('POST', '/api/portal/messages/2', { ...at2, body: { body: 'Hi' } })).status).toBe(503)
-    const res = await call('POST', '/api/appointments/book', { ward: SECOND_WARD, body: { ...booking, typeId: 2, textsOk: true } })
+    const res = await call('POST', '/api/appointments/book', { ward: SECOND_WARD, body: { ...booking, typeId: 2 } })
     expect(await res.json()).toMatchObject({ texted: false })
-    await call('POST', '/api/survey', { ward: SECOND_WARD, body: form({ fullName: 'Jo', phone: '801-555-0100', textConsent: 'on' }) })
-    const surveys = await db.select().from(t.surveyResponses)
-    expect(surveys.at(-1)).toMatchObject({ wardId: 2, payload: { textConsent: false } })
+    expect((await json('GET /api/texts', { ward: SECOND_WARD })).mode).toBe('off')
+    expect((await call('POST', '/api/texts/code', { ward: SECOND_WARD, body: { phone: '801-555-0100' } })).status).toBe(503)
   })
 
-  it('puts a reply only in the ward that texts', async () => {
+  it('puts a reply only in the ward that’s approved', async () => {
     await setUp()
     const two = await everythingIn(2)
     await startBird()
@@ -493,16 +517,10 @@ describe('texting', () => {
     expect(await everythingIn(2)).toBe(two)
   })
 
-  it('can only be on for one ward, because we have one number', async () => {
+  it('needs a name for the ward’s texts', async () => {
     await setUp()
     await expect(db.update(t.wards).set({ texting: true })).rejects.toThrow()
-  })
-
-  // Carriers approved these exact words for the 172nd.
-  it('asks the first ward’s members with the approved words', () => {
-    expect(textConsent('Provo YSA 172nd Ward')).toBe(
-      'Text me about appointments, interviews and ward activities from the Provo YSA 172nd Ward. Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help.',
-    )
+    await expect(db.update(t.wards).set({ smsName: 'x'.repeat(21) })).rejects.toThrow()
   })
 })
 
@@ -533,6 +551,8 @@ describe('addresses', () => {
     expect(rawRoutes.map(({ key }) => key).filter((key) => key.includes(':ward'))).toEqual([
       'GET /api/wards/:ward/calendar.ics',
       'GET /api/wards/:ward/manifest.webmanifest',
+      // The numbers, which every ward shares, under this ward's name. tests/texts.test.ts checks it.
+      'GET /api/wards/:ward/contacts.vcf',
     ])
   })
 

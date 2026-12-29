@@ -2,13 +2,13 @@ import { asc, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../server/app.ts'
 import { db } from '../server/db.ts'
-import { appointments, appointmentTypeLeaders, appointmentTypes, heGroupMembers, heGroups, leaderHours, leaders, members, textMessages, textNumbers, textStops, textThreads } from '../server/schema.ts'
+import { appointments, appointmentTypeLeaders, appointmentTypes, heGroupMembers, heGroups, leaderHours, leaders, members, textMessages, textNumbers, textSignups, textStops, textThreads } from '../server/schema.ts'
 import { keywordIn, remindersFor, whyNotSent } from '../shared/texting.ts'
 import { addDays, sayWhen, wardInstant, wardToday, weekday } from '../shared/time.ts'
 import { FIRST_WARD } from '../shared/wards.ts'
 import { sendWaiting } from '../server/queue.ts'
 import { bird, hook, lost, NUMBERS, offline, refuse, SITE, startBird, textIn as birdTextIn, update } from './bird.ts'
-import { addAccount, call, json, leader, resetDatabase, signIn } from './helpers.ts'
+import { addAccount, call, json, leader, resetDatabase, signIn, signUpPhones } from './helpers.ts'
 
 const SAM = '+18015550100'
 const DAY = addDays(wardToday(), 7)
@@ -18,6 +18,7 @@ beforeEach(async () => {
   await resetDatabase()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   await startBird()
+  await signUpPhones([SAM, '+18015550111', '+18015550122'])
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -44,7 +45,7 @@ async function bookable() {
   await db.insert(leaderHours).values({ wardId: 1, leaderId: bishop.id, weekday: weekday(DAY), starts: '13:00', ends: '18:00' })
   const book = (clock: string, extra: object = {}) =>
     json('POST /api/appointments/book', {
-      body: { typeId: type.id, startsAt: at(clock), name: 'Sam', phone: '801-555-0100', notes: 'Private note', textsOk: true, ...extra },
+      body: { typeId: type.id, startsAt: at(clock), name: 'Sam', phone: '801-555-0100', notes: 'Private note', ...extra },
     })
   return { bishop, type, book }
 }
@@ -54,8 +55,7 @@ const hoursBefore = (instant: Date, hours: number) =>
 describe('booking with texts', () => {
   it('sends a confirmation and saves both reminders for later', async () => {
     const { book } = await bookable()
-    const { manageToken, texted } = await book('13:00')
-    expect(texted).toBe(true)
+    const { manageToken } = await book('13:00')
     expect(bird.sent).toHaveLength(1)
     const [, day, hour] = await outgoing()
     const when = sayWhen(at('13:00'))
@@ -74,27 +74,31 @@ describe('booking with texts', () => {
     expect((await outgoing()).map((t) => t.status)).toEqual(['queued', 'waiting', 'waiting'])
   })
 
-  it('texts nobody who didn’t check the box', async () => {
+  it('texts nobody who hasn’t signed up, who turned these off, or whose number can’t be read', async () => {
     const { book } = await bookable()
-    expect((await book('13:00', { textsOk: undefined })).texted).toBe(false)
-    expect((await book('14:00', { textsOk: false })).texted).toBe(false)
+    await book('13:00', { phone: '801-555-0199' })
+    await book('14:00', { phone: '555-0100' })
+    await db.update(textSignups).set({ offCategories: ['appointments'] }).where(eq(textSignups.mobile, SAM))
+    await book('15:00')
+    await db.update(textSignups).set({ offCategories: [], offGroups: ['executive_secretary'] }).where(eq(textSignups.mobile, SAM))
+    await book('16:00')
     expect(bird.sent).toEqual([])
     expect(await texts()).toEqual([])
+    expect(await db.select().from(appointments)).toHaveLength(4)
   })
 
-  it('needs a number it can text when the box is checked', async () => {
-    const { type } = await bookable()
-    const body = { typeId: type.id, startsAt: at('13:00'), name: 'Sam', phone: '555-0100', textsOk: true }
-    expect((await call('POST', '/api/appointments/book', { body })).status).toBe(400)
-    expect((await call('POST', '/api/appointments/book', { body: { ...body, textsOk: false } })).status).toBe(200)
+  it('doesn’t tell someone who types a phone whether it gets texts', async () => {
+    const { book } = await bookable()
+    expect((await book('13:00')).texted).toBe(false)
+    expect(bird.sent).toHaveLength(1)
   })
 
-  it('still books when Bird is down or refuses, and says no text went', async () => {
+  it('still books when Bird is down or refuses', async () => {
     const { book } = await bookable()
     bird.next = [offline, offline]
-    expect((await book('13:00')).texted).toBe(false)
+    await book('13:00')
     bird.next = [refuse(422, 'E12087')]
-    expect((await book('14:00', { phone: '801-555-0111' })).texted).toBe(false)
+    await book('14:00', { phone: '801-555-0111' })
     expect((await outgoing()).filter((t) => !t.reminder).map((t) => [t.status, t.error])).toEqual([['unknown', null], ['failed', 'invalid_destination']])
     expect(await db.select().from(appointments)).toHaveLength(2)
     expect(bird.sent).toEqual([])
@@ -135,7 +139,7 @@ describe('leaders booking, moving and cancelling', () => {
     const { bishop, type } = await bookable()
     const { cookie } = await leader('secretary')
     const body = { typeId: type.id, leaderId: bishop.id, startsAt: at('13:00'), name: 'Sam', phone: '801-555-0100' }
-    await json('POST /api/portal/appointments', { cookie, body: { ...body, textsOk: true } })
+    await json('POST /api/portal/appointments', { cookie, body })
     expect(bird.sent).toHaveLength(1)
 
     const move = { leaderId: bishop.id, startsAt: at('16:00'), notify: false }
@@ -147,11 +151,10 @@ describe('leaders booking, moving and cancelling', () => {
     expect(bird.sent).toHaveLength(1)
     expect(await live()).toEqual([])
 
-    await json('POST /api/portal/appointments', { cookie, body })
+    await json('POST /api/portal/appointments', { cookie, body: { ...body, phone: '801-555-0199' } })
     expect(bird.sent).toHaveLength(1)
     expect(await live()).toEqual([])
   })
-
 })
 
 describe('texts from people', () => {
@@ -245,7 +248,7 @@ describe('texts from people', () => {
     expect(await live()).toEqual([])
     const before = bird.sent.length
 
-    expect((await book('14:00')).texted).toBe(false)
+    await book('14:00')
     expect((await call('POST', '/api/portal/messages/1', { cookie, body: { body: 'Hi' } })).status).toBe(409)
     await daily()
     await sendWaiting()
@@ -254,20 +257,21 @@ describe('texts from people', () => {
     expect(bookings.map((b) => b.textsOk)).toEqual([false, false])
 
     // Deleting them and adding them again doesn't undo it.
-    const member = { name: 'Sam', phone: '801-555-0100', textConsent: true }
+    const member = { name: 'Sam', phone: '801-555-0100' }
     const { id } = await json('POST /api/portal/members', { cookie, body: member })
     await call('DELETE', `/api/portal/members/${id}`, { cookie })
     await json('POST /api/portal/members', { cookie, body: member })
     expect(await json('GET /api/portal/members', { cookie })).toMatchObject([{ name: 'Sam', optedOut: true }])
 
     await textIn('START')
-    expect((await book('15:00')).texted).toBe(true)
+    await book('15:00')
+    expect(bird.sent).toHaveLength(before + 1)
   })
 
   it('STOP to one number leaves the other three alone', async () => {
     const { cookie: elders } = await leader('elders_quorum')
     const { cookie: bishop } = await leader('bishopric')
-    await db.insert(members).values({ wardId: 1, name: 'Sam', phone: '801-555-0100', mobile: SAM, organization: 'elders_quorum', textConsentAt: new Date() })
+    await db.insert(members).values({ wardId: 1, name: 'Sam', phone: '801-555-0100', mobile: SAM, organization: 'elders_quorum' })
     await textIn('STOP', { to: 'elders_quorum' })
     const test = (cookie: string, typeId: number | null = null) => call('POST', '/api/portal/outreach/test', { cookie, body: { body: 'Hi', memberId: 1, typeId } })
     expect((await test(elders)).status).toBe(409)
@@ -283,7 +287,7 @@ describe('texts from people', () => {
 
   it('STOP from one person says nothing about anyone else', async () => {
     const { cookie } = await leader('bishopric')
-    await db.insert(members).values(['0100', '0111', '0122'].map((n) => ({ wardId: 1, name: `Person ${n}`, phone: `801-555-${n}`, mobile: `+1801555${n}`, textConsentAt: new Date() })))
+    await db.insert(members).values(['0100', '0111', '0122'].map((n) => ({ wardId: 1, name: `Person ${n}`, phone: `801-555-${n}`, mobile: `+1801555${n}` })))
     for (const to of ['executive_secretary', 'ward'] as const) await textIn('STOP', { to })
     expect((await json('GET /api/portal/members', { cookie })).map((m) => [m.name, m.optedOut])).toEqual([['Person 0100', true], ['Person 0111', false], ['Person 0122', false]])
     expect((await json('GET /api/portal/outreach/people', { cookie })).people.map((p) => p.blocked)).toEqual(['opted_out', null, null])
@@ -356,7 +360,7 @@ describe('sending', () => {
   it('asks again when an answer is lost, and still sends once', async () => {
     const { book } = await bookable()
     bird.next = [lost]
-    expect((await book('13:00')).texted).toBe(true)
+    await book('13:00')
     expect(bird.sent).toHaveLength(1)
     expect(await first()).toMatchObject({ status: 'queued', providerId: 'sms_1' })
   })
@@ -375,7 +379,7 @@ describe('sending', () => {
     const { book } = await bookable()
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
     bird.next = [refuse(429, 'E01003', { 'Retry-After': '120' })]
-    expect((await book('13:00')).texted).toBe(true)
+    await book('13:00')
     expect(await first()).toMatchObject({ status: 'waiting', tries: 1 })
     await sendWaiting()
     expect(bird.sent).toEqual([])
@@ -514,20 +518,23 @@ describe('the inbox', () => {
     expect(bird.sent).toMatchObject([{ from: NUMBERS.ward }])
   })
 
-  it('doesn’t let leaders text someone who only agreed to appointment texts', async () => {
+  it('doesn’t let leaders text someone who left, or who turned off direct messages and didn’t text first', async () => {
     const { book } = await bookable()
     const { cookie } = await leader('secretary')
     await book('13:00')
     const thread = async () => (await (await call('GET', '/api/portal/messages/1', { cookie })).json()) as { blocked: string | null }
     const reply = () => call('POST', '/api/portal/messages/1', { cookie, body: { body: 'Hi' } })
+    const change = (to: Partial<typeof textSignups.$inferInsert>) => db.update(textSignups).set(to).where(eq(textSignups.mobile, SAM))
+    expect((await thread()).blocked).toBeNull()
+    await change({ offCategories: ['direct'] })
+    expect((await thread()).blocked).toBe('turned_off')
+    expect((await reply()).status).toBe(409)
+    await textIn('Can I ask something?')
+    expect((await thread()).blocked).toBeNull()
+    expect((await reply()).status).toBe(200)
+    await change({ leftAt: new Date() })
     expect((await thread()).blocked).toBe('no_consent')
     expect((await reply()).status).toBe(409)
-    // Agreeing at this number is enough. Agreeing at another one isn't.
-    const { id } = await json('POST /api/portal/members', { cookie, body: { name: 'Sam', phone: '801-555-0100', textConsent: true } })
-    expect(await thread()).toMatchObject({ name: 'Sam', blocked: null })
-    expect((await reply()).status).toBe(200)
-    await call('PUT', `/api/portal/members/${id}`, { cookie, body: { phone: '801-555-0177', textConsent: true } })
-    expect((await thread()).blocked).toBe('no_consent')
   })
 
   it('shows appointments as lines without what they’re for', async () => {
@@ -619,15 +626,15 @@ describe('where texts really go', () => {
     vi.stubEnv('TEXTING_TEST_NUMBERS', '801-555-0111')
     // The public isn't offered texts, even from a test number.
     expect((await json('GET /api/appointments/slots')).texts).toBe(false)
-    expect((await book('13:00', { phone: '801-555-0111' })).texted).toBe(false)
+    await book('13:00', { phone: '801-555-0111' })
     const portal = (clock: string, phone: string) =>
       call('POST', '/api/portal/appointments', {
         cookie,
-        body: { typeId: type.id, leaderId: bishop.id, startsAt: at(clock), name: 'Sam', phone, textsOk: true },
+        body: { typeId: type.id, leaderId: bishop.id, startsAt: at(clock), name: 'Sam', phone },
       })
-    expect((await portal('14:00', '801-555-0100')).status).toBe(400)
+    expect((await portal('17:00', '801-555-0100')).status).toBe(200)
     expect((await portal('14:00', '801-555-0111')).status).toBe(200)
-    expect(bird.sent.map((s) => s.to)).toEqual(['+18015550111'])
+    expect(bird.sent.map((s) => s.to)).toEqual(['+18015550111', '+18015550111'])
 
     // Someone who agreed before, or who texted us, still isn't texted.
     await db.insert(appointments).values({ wardId: 1,
@@ -638,13 +645,13 @@ describe('where texts really go', () => {
     expect(await (await call('GET', `/api/portal/messages/${id}`, { cookie })).json()).toMatchObject({ blocked: 'testing' })
     expect((await call('POST', `/api/portal/messages/${id}`, { cookie, body: { body: 'Hi' } })).status).toBe(409)
     expect(await (await daily()).json()).toMatchObject({ remindersSet: 0, failed: [] })
-    expect(bird.sent).toHaveLength(1)
+    expect(bird.sent).toHaveLength(2)
 
     // Once it's on for everyone, they get what they missed.
     vi.stubEnv('LIVE_SMS_ENABLED', 'on')
     expect((await json('GET /api/appointments/slots')).texts).toBe(true)
-    expect(await (await daily()).json()).toMatchObject({ remindersSet: 2 })
-    expect((await outgoing()).at(-2)!.body).toContain('Reply STOP')
+    expect(await (await daily()).json()).toMatchObject({ remindersSet: 4 })
+    expect((await outgoing()).filter((t) => t.status === 'waiting').some((t) => t.body.includes('Reply STOP'))).toBe(true)
   })
 
   it('to nobody while testing if the test numbers are missing or can’t be read', async () => {
@@ -652,7 +659,7 @@ describe('where texts really go', () => {
     vi.stubEnv('LIVE_SMS_ENABLED', 'test')
     for (const numbers of ['', 'oops']) {
       vi.stubEnv('TEXTING_TEST_NUMBERS', numbers)
-      expect((await book(numbers ? '13:00' : '14:00')).texted).toBe(false)
+      await book(numbers ? '13:00' : '14:00')
     }
     expect(bird.sent).toEqual([])
   })
@@ -669,8 +676,8 @@ describe('where texts really go', () => {
       vi.stubEnv(name, before)
     }
     vi.stubEnv('LIVE_SMS_ENABLED', '')
-    expect((await book('13:00')).texted).toBe(false)
-    expect(await db.select().from(appointments)).toMatchObject([{ textsOk: false }])
+    await book('13:00')
+    expect(await texts()).toEqual([])
     vi.stubEnv('VERCEL_ENV', '')
     expect((await json('GET /api/appointments/slots')).texts).toBe(true)
     await book('14:00')

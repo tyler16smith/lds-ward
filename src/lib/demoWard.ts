@@ -8,6 +8,7 @@ import {
   LIST_HOURS,
   nextRepeat,
   repeatStart,
+  usualSender,
   whoGetsRepeat,
   whyNotNextOn,
   type Outcome,
@@ -80,7 +81,7 @@ const names: [name: string, gender: Gender, blocked?: NoTextReason][] = [
   ['Vera Stone', 'woman', 'no_number'],
 ]
 const members = names
-  .map(([name, gender, blocked], i) => ({ id: i + 1, name, gender, organization: organizationFor(gender), blocked: blocked ?? null }))
+  .map(([name, gender, blocked], i) => ({ id: i + 1, name, gender, organization: organizationFor(gender), blocked: blocked ?? null, offGroups: [], offCategories: [] }))
   .sort((a, b) => a.name.localeCompare(b.name))
 
 const replies = ['Thanks! I’ll look at my calendar tonight.', 'We’re out of town this week. Is next Sunday ok?']
@@ -292,7 +293,7 @@ export function createDemoWard({ origin }: { origin: string }): DemoWard {
         typeSlug: typeById(r.typeId)?.slug ?? null,
         authorName: DEMO_LEADER,
         afterNext: dateAfter(r),
-        people: whoGetsRepeat(people(), [], r.rule, r.typeId, now()).length,
+        people: whoGetsRepeat(people(), [], r.rule, r.typeId, usualSender(null, r.typeId), now()).length,
       })),
     }),
 

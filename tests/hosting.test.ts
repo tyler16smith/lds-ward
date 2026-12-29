@@ -17,7 +17,7 @@ it('sends old addresses to the first ward, with what follows the ?', () => {
 })
 
 it('gives each page the right link preview, and hides booking links from other sites', () => {
-  for (const path of ['/', '/start', '/demo']) expect(pageFor(path)).toBe('/index.html')
+  for (const path of ['/', '/start', '/demo', '/texts']) expect(pageFor(path)).toBe('/index.html')
   for (const path of ['/provo-ysa-172', '/provo-ysa-172/b/abc', '/nowhere']) expect(pageFor(path)).toBe('/ward.html')
   expect(['/b/abc', '/provo-ysa-172/b/abc', '/provo-ysa-172/birthdays'].map(isBookingLink)).toEqual([true, true, false])
 })

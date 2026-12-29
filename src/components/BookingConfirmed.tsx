@@ -4,10 +4,13 @@ import { type Response } from '../lib/api'
 import { formatInstant } from '../lib/dates'
 import { Button, ButtonLink, Notice, Page } from './ui'
 
-export type Booked = Response<'POST /api/appointments/book'> & { askedForTexts: boolean }
+export type Booked = Response<'POST /api/appointments/book'> & {
+  /** Whether people can sign up for texts here. */
+  offersTexts: boolean
+}
 
 /** What someone sees after booking, with the private link to change it. */
-export default function BookingConfirmed({ manageToken, leaderName, startsAt, texted, askedForTexts }: Booked) {
+export default function BookingConfirmed({ manageToken, leaderName, startsAt, texted, offersTexts }: Booked) {
   const [copied, setCopied] = useState(false)
   const link = `/appt/change#${manageToken}`
   // With the ward in it, unlike `link`.
@@ -19,8 +22,8 @@ export default function BookingConfirmed({ manageToken, leaderName, startsAt, te
           You’re set with {leaderName}, {formatInstant(startsAt)}.{' '}
           {texted
             ? 'We’re texting you a confirmation, and we’ll remind you before it starts.'
-            : askedForTexts
-              ? 'We couldn’t text that number, so write it down.'
+            : offersTexts
+              ? 'If you’ve signed up for texts, we’ll text you a confirmation and reminders.'
               : 'Write it down, because you won’t get a reminder.'}
         </p>
       </Notice>
@@ -36,6 +39,11 @@ export default function BookingConfirmed({ manageToken, leaderName, startsAt, te
         <ButtonLink variant="secondary" to={link}>
           Move or cancel
         </ButtonLink>
+        {offersTexts && !texted && (
+          <ButtonLink variant="secondary" to="/texts">
+            Get reminders by text
+          </ButtonLink>
+        )}
       </div>
     </Page>
   )

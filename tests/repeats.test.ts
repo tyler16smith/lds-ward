@@ -20,7 +20,7 @@ import {
 import { LAST_WEEK, nextRepeat, repeatStart, upcomingInMonth, weekOf, whyNotNextOn } from '../shared/outreach.ts'
 import { addDays, addMonths, wardInstant, weekday } from '../shared/time.ts'
 import { bird, offline, startBird } from './bird.ts'
-import { call, json, leader, resetDatabase, signIn } from './helpers.ts'
+import { call, json, leader, resetDatabase, signIn, signUpPhones } from './helpers.ts'
 
 const START = '2027-01-15'
 const NEXT = '2027-04-15'
@@ -44,7 +44,6 @@ const person = (i: number, extra: Partial<typeof members.$inferInsert> = {}) => 
   name: `Person${i} Test`,
   phone: numberOf(i),
   mobile: numberOf(i),
-  textConsentAt: new Date(),
   ...extra,
 })
 const everyone = { months: 3, week: null, nextOn: NEXT, audience: 'Everyone', who: 'all', changed: [], notBooked: null, withinDays: 0 }
@@ -55,6 +54,7 @@ const signInAgain = () => signIn('secretary@example.com')
 /** Three members with ids 1 to 3, and a leader who repeats a list. */
 async function setUp() {
   const { cookie } = await leader('secretary')
+  await signUpPhones([1, 2, 3, 4].map(numberOf))
   await db.insert(members).values([1, 2, 3].map((i) => person(i)))
   await db.insert(leaders).values({ wardId: 1, name: 'Bishop Lee', calling: 'Bishop', takesAppointments: true, breakMinutes: 0 })
   await db.insert(appointmentTypes).values({ wardId: 1, slug: 'tithing', name: 'Tithing', minutes: 30 })
@@ -163,7 +163,7 @@ describe('a list that repeats', () => {
     await save()
     await db.delete(members).where(eq(members.id, 1))
     await db.insert(textStops).values({ group: 'ward', mobile: numberOf(2), stopped: true, at: new Date() })
-    await db.insert(members).values([person(4), person(5, { textConsentAt: null })])
+    await db.insert(members).values([person(4), person(5)])
     goTo(NEXT)
     await Promise.all([run(), run()])
     await run()
@@ -178,6 +178,7 @@ describe('a list that repeats', () => {
 
   it('sends a long list in one go', async () => {
     const { save } = await setUp()
+    await signUpPhones(Array.from({ length: 50 }, (_, i) => numberOf(i + 10)))
     await db.insert(members).values(Array.from({ length: 50 }, (_, i) => person(i + 10)))
     await save()
     goTo(NEXT)
@@ -241,6 +242,7 @@ describe('a list that repeats', () => {
 
   it('tries again the next day when Bird is down, but not anyone who may have got one', async () => {
     const { save } = await setUp()
+    await signUpPhones(Array.from({ length: 9 }, (_, i) => numberOf(i + 10)))
     await db.insert(members).values(Array.from({ length: 9 }, (_, i) => person(i + 10)))
     await save()
     goTo(NEXT)

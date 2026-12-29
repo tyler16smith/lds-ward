@@ -67,7 +67,7 @@ it('leaders only see what their role may open', () => {
 
 // Texts, calendars and bookmarks from before there were several wards have addresses without one.
 // Pages added since then never had one: list them here.
-const NEW_PAGES: string[] = []
+const NEW_PAGES: string[] = ['/texts']
 
 it('every page has a redirect from its old address', () => {
   for (const { path } of routes) {
@@ -96,7 +96,7 @@ it('booking links never tell another site where someone came from', () => {
 const outside = [...readFileSync('src/OutsideWard.tsx', 'utf8').matchAll(/<Route path="([^"]+)"/g)].map(([, path]) => path)
 
 it('pages outside a ward are never hidden by an old address or mistaken for a ward', () => {
-  expect(outside).toEqual(['/', '/start', '*'])
+  expect(outside).toEqual(['/', '/start', '/texts', '*'])
   // The demo has no router around it, so src/main.tsx picks it instead.
   expect(readFileSync('src/main.tsx', 'utf8')).toContain('isDemo ?')
   for (const path of [...outside, '/demo']) {

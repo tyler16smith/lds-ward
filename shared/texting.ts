@@ -1,3 +1,5 @@
+import { APP_NAME } from './about.ts'
+
 /** Who the ward may text, how phone numbers are stored, and what texts say. */
 
 /**
@@ -46,11 +48,54 @@ export function organizationFor(gender: Gender | null | undefined): Organization
   return gender === 'man' ? 'elders_quorum' : 'relief_society'
 }
 
-/** What members agree to on the survey. Carriers check this wording, so change it with care. */
-export const textConsent = (wardName: string) =>
-  `Text me about appointments, interviews and ward activities from the ${wardName}. Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help.`
+/** What a text is about. People can turn each one off. */
+export const TEXT_CATEGORIES = [
+  'appointments', 'ministering', 'service', 'activities', 'teaching', 'announcements', 'schedule', 'direct',
+] as const
+export type TextCategory = (typeof TEXT_CATEGORIES)[number]
+export const CATEGORY_LABELS: Record<TextCategory, string> = {
+  appointments: 'Appointments',
+  ministering: 'Ministering',
+  service: 'Service',
+  activities: 'Activities',
+  teaching: 'Teaching and speaking',
+  announcements: 'Ward announcements',
+  schedule: 'Schedule changes',
+  direct: 'Direct messages',
+}
+export const CATEGORY_NOTES: Partial<Record<TextCategory, string>> = {
+  appointments: 'Invitations, confirmations and reminders.',
+  ministering: 'Recommended.',
+  direct: 'A message a leader writes just to you. They can still answer when you text first.',
+}
+/** What members are told each number sends. */
+export const NUMBER_NOTES: Record<NumberGroup, string> = {
+  executive_secretary: 'appointments and interviews with the bishopric',
+  elders_quorum: 'ministering, appointments, service and activities',
+  relief_society: 'ministering, appointments, service and activities',
+  ward: 'activities, announcements and schedule changes',
+}
 
-export const NEEDS_MOBILE = 'Enter a US mobile number, like 801-555-0123, to get texts.'
+/** The category of a message written before leaders chose one. */
+export const usualCategory = (organization: Organization | null, typeId: number | null): TextCategory =>
+  typeId !== null ? 'appointments' : organization ? 'activities' : 'announcements'
+
+/**
+ * What members agree to on the texts page, saved with each agreement. One box covers all four numbers in one ward.
+ * Carriers check this wording, so change it with care.
+ */
+export const textConsent = (wardName: string) =>
+  `I agree to get texts from the ${APP_NAME} for the ${wardName}. They come from four numbers: ${NUMBER_GROUPS.map(
+    (g) => `${NUMBER_LABELS[g]} (${NUMBER_NOTES[g]})`,
+  ).join(', ')}. Ward leaders write and send some of them. Message frequency varies. Message and data rates may apply. Reply STOP to any of the numbers to stop its texts, or HELP for help. I don’t have to agree to use this site or book an appointment.`
+
+export const ADULT_CONSENT = 'I’m 18 or older, and this is my phone.'
+
+/** Who reads what people text back. Shown wherever someone agrees. */
+export const WHO_READS =
+  'The bishopric and executive secretaries can read replies to all four numbers. A presidency can read replies to its own. The person who runs this site can too. Please don’t text private details.'
+
+export const NEEDS_MOBILE = 'Enter a US mobile number, like 801-555-0123.'
 
 /** "(801) 555-0123" becomes "+18015550123". Null for anything that isn't clearly one US number. */
 export function toMobile(phone: string | null | undefined) {
@@ -62,7 +107,8 @@ export const NO_TEXT_REASONS = {
   no_number: 'No phone number',
   unreadable: 'Phone number can’t be read',
   opted_out: 'Replied STOP',
-  no_consent: 'Hasn’t agreed to texts',
+  no_consent: 'Hasn’t signed up for texts',
+  turned_off: 'Turned these texts off',
   /** The real site is in test mode, and this isn't a test number. */
   testing: 'Not a test number',
 } as const
@@ -72,28 +118,32 @@ export type NoTextReason = keyof typeof NO_TEXT_REASONS
 export function whyNoText(member: {
   phone: string | null
   mobile: string | null
-  textConsentAt: Date | string | null
+  /** Whether that phone signed up for this ward's texts. */
+  agreed: boolean
   /** Whether their number replied STOP. */
   optedOut: boolean
 }): NoTextReason | null {
   if (!member.phone) return 'no_number'
   if (!member.mobile) return 'unreadable'
   if (member.optedOut) return 'opted_out'
-  return member.textConsentAt ? null : 'no_consent'
+  return member.agreed ? null : 'no_consent'
 }
+
+/** What someone turned off on the texts page. */
+export type TurnedOff = { offGroups: NumberGroup[]; offCategories: TextCategory[] }
+/** Whether they turned off this number, or what this text is about. No category means everyone gets it. */
+export const isTurnedOff = (off: TurnedOff, group: NumberGroup, category: TextCategory | null) =>
+  category !== null && (off.offGroups.includes(group) || off.offCategories.includes(category))
 
 /**
- * Why a leader can't answer a conversation, or null if they can. Someone who texted us first
- * can be answered. Anyone else has to have agreed. STOP always wins.
+ * Why a leader can't answer a conversation, or null if they can. Someone who left the ward's texts can't be
+ * answered. Someone who texted us can be, even if they turned off direct messages. STOP always wins.
  */
-export function whyNoReply(thread: { optedOut: boolean; textedUs: boolean; agreed: boolean }): NoTextReason | null {
+export function whyNoReply(thread: { optedOut: boolean; textedUs: boolean; agreed: boolean; turnedOff: boolean }): NoTextReason | null {
   if (thread.optedOut) return 'opted_out'
-  return thread.textedUs || thread.agreed ? null : 'no_consent'
+  if (!thread.agreed) return 'no_consent'
+  return thread.turnedOff && !thread.textedUs ? 'turned_off' : null
 }
-
-/** The box on the booking form. It covers that appointment only. */
-export const APPOINTMENT_TEXT_CONSENT =
-  'Text me a confirmation and reminders for this appointment. Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help.'
 
 /**
  * Where a text is. Bird's updates can arrive out of order, so a text only moves to a later step:
@@ -136,6 +186,8 @@ const OTHER_REASONS: Record<string, string> = {
   busy: 'the texting service was too busy.',
   too_late: 'it waited too long to go out.',
   stopped: 'texting was turned off.',
+  no_consent: 'they left this ward’s texts.',
+  turned_off: 'they turned these texts off.',
 }
 
 /** Whether trying the same number again would fail the same way. */
@@ -162,13 +214,56 @@ export const firstText = (wardName: string, group: NumberGroup, body: string) =>
 const STOP_WORDS = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REVOKE', 'OPTOUT', 'OPT OUT']
 const START_WORDS = ['START', 'UNSTOP']
 
-/** Whether a text is one of the words that carriers give a meaning, however it's typed. */
-export function keywordIn(body: string): 'STOP' | 'START' | 'HELP' | null {
+/** Whether a text is one of the words that carriers give a meaning, however it's typed. SETTINGS is our own. */
+export function keywordIn(body: string): 'STOP' | 'START' | 'HELP' | 'SETTINGS' | null {
   const word = body.trim().replace(/[.!]+$/, '').replace(/\s+/g, ' ').toUpperCase()
   if (STOP_WORDS.includes(word)) return 'STOP'
   if (START_WORDS.includes(word)) return 'START'
-  return word === 'HELP' ? 'HELP' : null
+  return word === 'HELP' || word === 'SETTINGS' ? word : null
 }
+
+const ASKS_NICELY = '(?:(?:hi|hey|hello|no|please|pls|plz|can you|could you|will you|would you|you can|i want you to|i need you to|just) )*'
+const AFTER_ASKING = '(?: (?:please|pls|plz|now|anymore|any more|again|thanks|thank you|ever|ok|okay))*'
+const STOP_REQUESTS = [
+  '(?:stop|quit) (?:texting|messaging|contacting)(?: me| us| this number)?',
+  '(?:stop|quit) (?:sending)(?: me)?(?: these| those| any| all)?(?: more)?(?: texts?| messages?| text messages?)?',
+  '(?:stop|end|cancel) (?:the|these|all|all the|all these|my) (?:texts|messages|text messages)',
+  '(?:dont|do not|never) (?:text|message|contact)(?: me| this number)?',
+  '(?:i )?(?:dont|do not|no longer) want (?:to get |to receive |any |any more |more |these |your )*(?:texts|messages|text messages)(?: from you)?',
+  'no more (?:texts|messages|text messages)',
+  '(?:take|remove) (?:me|my number|this number)(?: off| from)?(?: of)?(?: (?:this|the|your|all)(?: text| texting)? lists?| texts| these texts)?',
+  'unsubscribe (?:me|this number)(?: from (?:this|these|these texts|this list|texts))?',
+  '(?:opt me out|i want to opt out|i opt out)',
+].join('|')
+const STOP_REQUEST = new RegExp(`^${ASKS_NICELY}(?:${STOP_REQUESTS})${AFTER_ASKING}$`)
+
+/**
+ * Whether the whole text is someone asking us to stop, in their own words. It has to be all they said, so
+ * "don't text me before 9" or "stop by at 7" goes to a leader instead.
+ */
+export const asksToStop = (body: string) =>
+  STOP_REQUEST.test(body.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim())
+
+/** What we answer someone who asked in their own words. Bird answers STOP itself. */
+export const stoppedText = (group: NumberGroup) =>
+  `${NUMBER_LABELS[group]}: You won't get more texts from this number. Text START here if you want them again.`
+
+export const settingsText = (link: string) => `Choose which ward texts you get: ${link}`
+
+/** For a phone that hasn't signed up. It says nothing about any ward, because anyone could be asking. */
+export const strangerText = (link: string) =>
+  `${APP_NAME}: Nobody saw your text, because this phone hasn't signed up. To text with your ward, sign up here: ${link}`
+
+/** For someone in more than one ward. */
+export const whichWardText = (names: string[]) =>
+  `Which ward is this for? Reply with a number. ${names.map((name, i) => `${i + 1}: ${name}`).join(', ')}`
+export const choseWardText = (name: string) => `Sent to ${name}. Your texts to this number go there for the next 24 hours.`
+
+export const codeText = (code: string) => `${code} is your ${APP_NAME} code. It works for 10 minutes. We'll never ask you for it.`
+
+/** Once, right after someone signs up. */
+export const welcomeText = (smsName: string, link: string) =>
+  `${APP_NAME}: You're signed up for texts from ${smsName}: ${NUMBER_GROUPS.map((g) => NUMBER_LABELS[g]).join(', ')}. Msg frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out. Choices: ${link}`
 
 // Praise and thanks. Not a sad face or a thumbs down, which a leader would want to see.
 const HAPPY = new RegExp('👍|👌|🙏|❤|🧡|💛|💚|💙|💜|🖤|🤍|😊|🙂|😀|😁|😃|😄|🥰|😍|🎉|👏|🙌|✅|💯|🤙|🫡', 'gu')

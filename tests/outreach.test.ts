@@ -3,27 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../server/app.ts'
 import { db } from '../server/db.ts'
-import {
-  appointments,
-  appointmentTypeLeaders,
-  appointmentTypes,
-  heGroupMembers,
-  heGroups,
-  leaderHours,
-  leaders,
-  members,
-  outreach,
-  outreachRecipients,
-  textMessages,
-  textStops,
-  textThreads,
-} from '../server/schema.ts'
+import { appointments, appointmentTypeLeaders, appointmentTypes, heGroupMembers, heGroups, leaderHours, leaders, members, outreach, outreachRecipients, textMessages, textStops, textThreads, textSignups } from '../server/schema.ts'
 import { canSendList, fillIn, firstName, hasBookingLink, measure, plainPunctuation, templateFor, unknownBlanks } from '../shared/outreach.ts'
 import { addDays, wardInstant, wardToday, weekday } from '../shared/time.ts'
 import { FIRST_WARD } from '../shared/wards.ts'
 import { sendWaiting } from '../server/queue.ts'
 import { bird, NUMBERS, offline, refuse, SITE, startBird } from './bird.ts'
-import { call, json, leader, resetDatabase } from './helpers.ts'
+import { call, json, leader, resetDatabase, signUpPhones } from './helpers.ts'
 
 const DAY = addDays(wardToday(), 7)
 const at = (clock: string) => wardInstant(DAY, clock)
@@ -44,8 +30,9 @@ afterEach(() => {
 
 const numberOf = (i: number) => `801555${String(1000 + i)}`
 /** Members who agreed to texts, named "Person1 Test" and so on. */
-const addPeople = (count: number, extra: Partial<typeof members.$inferInsert> = {}) =>
-  db
+const addPeople = async (count: number, { agreed = true, ...extra }: Partial<typeof members.$inferInsert> & { agreed?: boolean } = {}) => {
+  if (agreed) await signUpPhones(Array.from({ length: count }, (_, i) => `+1${numberOf(i)}`))
+  return db
     .insert(members)
     .values(
       Array.from({ length: count }, (_, i) => ({ wardId: 1,
@@ -53,11 +40,11 @@ const addPeople = (count: number, extra: Partial<typeof members.$inferInsert> = 
         phone: numberOf(i),
         mobile: `+1${numberOf(i)}`,
         email: `person${i + 1}@example.com`,
-        textConsentAt: new Date(),
         ...extra,
       })),
     )
     .returning()
+}
 
 async function setUp() {
   const { cookie } = await leader('secretary')
@@ -138,7 +125,7 @@ describe('sending a list', () => {
     const { saved, batch, results } = await setUp()
     const id = await saved(people.map((p) => p.id))
     await db.insert(textStops).values({ group: 'executive_secretary', mobile: people[0].mobile!, stopped: true, at: new Date() })
-    await db.update(members).set({ textConsentAt: null }).where(eq(members.id, people[1].id))
+    await db.update(textSignups).set({ leftAt: new Date() }).where(eq(textSignups.mobile, people[1].mobile!))
     await db.delete(members).where(eq(members.id, people[2].id))
     expect((await batch(id)).waiting).toBe(0)
     expect(bird.sent.map((s) => s.to)).toEqual([people[3].mobile])
@@ -247,7 +234,7 @@ describe('sending a list', () => {
   })
 
   it('refuses blanks it can’t fill, a link to nothing, and tests to people who didn’t agree', async () => {
-    const [person] = await addPeople(1, { textConsentAt: null })
+    const [person] = await addPeople(1, { agreed: false })
     const { cookie, save } = await setUp()
     expect((await save([person.id], { body: 'Hi {name}' })).status).toBe(400)
     expect((await save([person.id], { typeId: null })).status).toBe(400)
@@ -379,9 +366,8 @@ describe('booking from the link', () => {
 
   it('sends no reminders to someone who took back their consent, whatever the page sends', async () => {
     const { token, person } = await invite()
-    await db.update(members).set({ textConsentAt: null }).where(eq(members.id, person.id))
-    await call('POST', `/api/invite/${token}`, { body: { startsAt: at('13:00'), textsOk: true } })
-    expect((await db.select().from(appointments))[0].textsOk).toBe(false)
+    await db.update(textSignups).set({ leftAt: new Date() }).where(eq(textSignups.mobile, person.mobile!))
+    await call('POST', `/api/invite/${token}`, { body: { startsAt: at('13:00') } })
     expect(bird.sent).toHaveLength(1)
   })
 

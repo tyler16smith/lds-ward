@@ -11,9 +11,8 @@ import {
   sacramentInput,
   settingsInput,
 } from '../../shared/inputs.ts'
-import type { Member } from '../../shared/contract.ts'
 import { can } from '../../shared/permissions.ts'
-import { NEEDS_MOBILE, organizationFor, toMobile } from '../../shared/texting.ts'
+import { organizationFor, toMobile } from '../../shared/texting.ts'
 import { matchMembers } from '../../shared/memberImport.ts'
 import { addWithCallings, callingsByMember, release } from '../callings.ts'
 import { db, rowsOf } from '../db.ts'
@@ -30,7 +29,6 @@ import {
   members,
   musicalSignups,
   photos,
-  portalUsers,
   prayerRequests,
   rides,
   rideSignups,
@@ -40,32 +38,12 @@ import {
   settings,
   surveyResponses,
 } from '../schema.ts'
+import { isSignedUp } from '../signups.ts'
 import { linkThread, linkThreads, stoppedAll, stopTextsFor } from '../texting.ts'
 import { removeUnusedUpload } from '../uploads.ts'
 import { inWard } from '../ward.ts'
 
 const ok = { ok: true } as const
-
-/**
- * The stored number and consent for a member being saved. Someone agrees to texts
- * at one number, so a new number needs consent again.
- */
-function textingFields(
-  old: Pick<Member, 'phone' | 'mobile' | 'textConsentAt'>,
-  body: { phone?: string | null; textConsent?: boolean },
-  userId: number,
-) {
-  const mobile = toMobile(body.phone === undefined ? old.phone : body.phone)
-  const sameNumber = mobile === old.mobile
-  if (body.textConsent && !mobile) throw badRequest(NEEDS_MOBILE)
-  if (body.textConsent && !(sameNumber && old.textConsentAt)) {
-    return { mobile, textConsentAt: new Date(), textConsentSource: 'leader' as const, textConsentBy: userId }
-  }
-  if (body.textConsent === false || !sameNumber) {
-    return { mobile, textConsentAt: null, textConsentSource: null, textConsentBy: null }
-  }
-  return { mobile }
-}
 
 export function registerPortalRoutes(app: Hono) {
   // Site settings
@@ -151,28 +129,26 @@ export function registerPortalRoutes(app: Hono) {
   })
 
   // Members and the surveys waiting to become members
-  const { calling: _oldCalling, ...memberColumns } = getTableColumns(members)
+  const { calling: _oldCalling, textConsentAt: _at, textConsentSource: _source, textConsentBy: _by, ...memberColumns } = getTableColumns(members)
   leaderRoute(app, 'GET /api/portal/members', 'members', {}, async ({ ward }) => {
     const [people, callings] = await Promise.all([
       db
         .select({
           ...memberColumns,
-          consentRecordedBy: portalUsers.name,
+          agreed: isSignedUp(ward, members.mobile),
           optedOut: stoppedAll(['executive_secretary'], members.mobile),
         })
         .from(members)
-        .leftJoin(portalUsers, eq(portalUsers.id, members.textConsentBy))
         .where(inWard(members, ward))
         .orderBy(asc(members.name)),
       callingsByMember(ward),
     ])
     return people.map((person) => ({ ...person, callings: callings.get(person.id) ?? [] }))
   })
-  leaderRoute(app, 'POST /api/portal/members', 'members', { input: memberInput }, async ({ body, user, ward }) => {
-    const { textConsent: _, ...member } = body
+  leaderRoute(app, 'POST /api/portal/members', 'members', { input: memberInput }, async ({ body, ward }) => {
     const [row] = await db
       .insert(members)
-      .values({ ...member, wardId: ward.id, ...textingFields({ phone: null, mobile: null, textConsentAt: null }, body, user.id) })
+      .values({ ...body, wardId: ward.id, mobile: toMobile(body.phone) })
       .returning(memberColumns)
     await linkThread(ward, row.mobile)
     return row
@@ -189,7 +165,6 @@ export function registerPortalRoutes(app: Hono) {
       const add =
         match.status === 'new' ||
         (match.status === 'check' && match.alike.every(({ member: { id } }) => notTheSameAs.includes(id)))
-      // Consent is left empty. Nobody agrees to texts by being on a list.
       const row = { ...member, wardId: ward.id, mobile: toMobile(member.phone) }
       return add ? [{ row, calling: can(user.role, 'leaders') ? (calling ?? null) : null }] : []
     })
@@ -202,14 +177,13 @@ export function registerPortalRoutes(app: Hono) {
     'PUT /api/portal/members/:id',
     'members',
     { input: memberInput.partial() },
-    async ({ id, body, user, ward }) => {
-      const { textConsent: _, ...member } = body
+    async ({ id, body, ward }) => {
       changes(body)
       const old = only(await db.select().from(members).where(inWard(members, ward, eq(members.id, id))))
       const { mobile } = only(
         await db
           .update(members)
-          .set({ ...member, ...textingFields(old, body, user.id) })
+          .set({ ...body, mobile: toMobile(body.phone === undefined ? old.phone : body.phone) })
           .where(inWard(members, ward, eq(members.id, id)))
           .returning({ mobile: members.mobile }),
       )
@@ -242,17 +216,14 @@ export function registerPortalRoutes(app: Hono) {
     const result = await db.execute(sql`
       WITH survey AS (
         UPDATE survey_responses SET status = 'added'
-        WHERE id = ${id} AND ward_id = ${ward.id} AND status = 'pending' RETURNING id, created_at
+        WHERE id = ${id} AND ward_id = ${ward.id} AND status = 'pending' RETURNING id
       )
       INSERT INTO members (
-        ward_id, name, phone, email, birthday, photo_url, gender, organization, mobile, text_consent_at, text_consent_source
+        ward_id, name, phone, email, birthday, photo_url, gender, organization, mobile
       )
       SELECT ${ward.id}::int, ${payload.fullName}, ${payload.phone ?? null}, ${payload.email ?? null},
              ${payload.birthday ?? null}, ${photoUrl}, ${payload.gender ?? null},
-             ${organizationFor(payload.gender)}, ${toMobile(payload.phone)},
-             -- They agreed when they sent the survey, not when a leader got to it.
-             CASE WHEN ${Boolean(payload.textConsent)}::boolean THEN survey.created_at END,
-             CASE WHEN ${Boolean(payload.textConsent)}::boolean THEN 'survey' END
+             ${organizationFor(payload.gender)}, ${toMobile(payload.phone)}
       FROM survey RETURNING id
     `)
     const [member] = rowsOf<{ id: number }>(result)

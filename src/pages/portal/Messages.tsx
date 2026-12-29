@@ -17,7 +17,8 @@ type Message = Thread['messages'][number]
 
 const blockedWhy: Record<NoTextReason, string> = {
   opted_out: 'They replied STOP, so nobody can text them. They can text START to get texts again.',
-  no_consent: 'They haven’t agreed to get texts. Ask them in person, then have it recorded under Members.',
+  no_consent: 'This phone isn’t signed up for your ward’s texts. They can sign up on the site’s Texts page.',
+  turned_off: 'They turned off direct messages from your group.',
   no_number: 'We don’t have a number for them.',
   unreadable: 'Their number can’t be read. It has to be fixed under Members.',
   testing: 'Texting is still being tested, and this isn’t one of the test numbers.',

@@ -5,6 +5,7 @@ import {
   canSendList,
   fillIn,
   FIRST_NAME,
+  blockedFrom,
   hasBooked,
   hasBookingLink,
   inGroup,
@@ -26,6 +27,7 @@ import {
   weekOf,
   wentOut,
   whyNotNextOn,
+  usualSender,
 } from '../../../shared/outreach.ts'
 import { presidencyOf, type Role } from '../../../shared/permissions.ts'
 import {
@@ -34,7 +36,6 @@ import {
   ORGANIZATION_LABELS,
   ORGANIZATIONS,
   whyNotSent,
-  numberForList,
   type NoTextReason,
   type TextingMode,
 } from '../../../shared/texting.ts'
@@ -309,7 +310,12 @@ function Compose({
     { value: 'picked', label: 'Pick names' },
   ]
   const about = types.find((t) => String(t.id) === typeId)
-  const group = directory.people.filter((p) => inGroup(p, who, groups))
+  const linked = hasBookingLink(body)
+  const type = linked ? about : undefined
+  // Which number it goes from, and what it's about, decide who turned it off.
+  const sender = usualSender(presidency, type?.id ?? null)
+  const everyone = directory.people.map((p) => ({ ...p, blocked: blockedFrom(p, sender) }))
+  const group = everyone.filter((p) => inGroup(p, who, groups))
   const matching = group.filter((p) => !about || !since || !hasBooked(p, about.id, wardInstant(since, '00:00')))
   const canText = matching.filter((p) => !p.blocked)
   const chosen = canText.filter((p) => isChosen(p.id, who, changed))
@@ -329,11 +335,9 @@ function Compose({
   const audience = describe(!isFollowUp && about && since && `no ${about.name} since ${longDate(since)}`)
 
   // What
-  const linked = hasBookingLink(body)
-  const type = linked ? about : undefined
   const link = linkStart + 'x'.repeat(tokenLength)
   const example = chosen[0]
-  const sizes = chosen.map((p) => measure(previewFor(body, p, { wardName, group: numberForList(presidency, type?.id ?? null), link })))
+  const sizes = chosen.map((p) => measure(previewFor(body, p, { wardName, group: sender.group, link })))
   const billed = sizes.reduce((total, s) => total + s.texts, 0)
   const written = measure(fillIn(body, { name: 'Sam', link }))
   const plain = plainPunctuation(body)
@@ -547,7 +551,7 @@ function Compose({
           <div>
             <h3 className="text-lg">{example ? `What ${example.name} will see` : 'What they’ll see'}</h3>
             <p className="mt-2 max-w-md rounded-card rounded-bl-md bg-subtle px-4 py-2.5 wrap-anywhere whitespace-pre-line">
-              {previewFor(body.trim(), example ?? { name: 'Sam', textedBefore: false }, { wardName, group: numberForList(presidency, type?.id ?? null), link })}
+              {previewFor(body.trim(), example ?? { name: 'Sam', textedBefore: false }, { wardName, group: sender.group, link })}
             </p>
             {example && (
               <p className="mt-2 text-sm text-muted">
@@ -587,7 +591,7 @@ function Compose({
               setTested(false)
             }}
             groups={[
-              { items: directory.people.filter((p) => !p.blocked).map((p) => ({ value: String(p.id), label: p.name })) },
+              { items: everyone.filter((p) => !p.blocked).map((p) => ({ value: String(p.id), label: p.name })) },
             ]}
           />
           <ActionButton

@@ -10,7 +10,7 @@ import {
   portalMoveInput,
 } from '../../shared/inputs.ts'
 import { can, presidencyOf } from '../../shared/permissions.ts'
-import { numberFor, toMobile, type Organization } from '../../shared/texting.ts'
+import { isTurnedOff, numberFor, toMobile, type Organization } from '../../shared/texting.ts'
 import { wardToday } from '../../shared/time.ts'
 import { after } from '../after.ts'
 import { busyTimes, disconnectedLeaders, knownBusy } from '../calendars.ts'
@@ -28,6 +28,7 @@ import {
   leaderHours,
   leaders,
 } from '../schema.ts'
+import { signupsIn } from '../signups.ts'
 import { appointmentChanged, memberWith, stoppedNumbers } from '../texting.ts'
 import { linkToken } from '../tokens.ts'
 import { textingMode, whyNotInTest } from '../sms.ts'
@@ -87,7 +88,7 @@ export function registerScheduleRoutes(app: Hono) {
   // Appointments
   leaderRoute(app, 'GET /api/portal/appointments', 'appointments', {}, async ({ user, ward }) => {
     const presidency = presidencyOf(user.role)
-    const [rows, types, leaderRows, stopped, disconnected] = await Promise.all([
+    const [rows, types, leaderRows, stopped, signups, disconnected] = await Promise.all([
       db
         .select({
           id: appointments.id,
@@ -115,12 +116,17 @@ export function registerScheduleRoutes(app: Hono) {
         .where(and(eq(leaders.takesAppointments, true), ownLeaders(ward, presidency)))
         .orderBy(asc(leaders.sortOrder), asc(leaders.id)),
       stoppedNumbers(ward),
+      signupsIn(ward),
       disconnectedLeaders(ward, presidency),
     ])
     const leaderIds = leaderRows.map((l) => l.id)
     const away = await knownBusy(leaderIds)
     // For the next look, so this page never waits on Google.
     after('Reading busy times', () => busyTimes(leaderIds))
+    const getsTexts = (phone: string, organization: Organization | null) => {
+      const signup = signups.get(toMobile(phone) ?? '')
+      return signup !== undefined && !isTurnedOff(signup, numberFor(organization), 'appointments')
+    }
     const mayRead = can(user.role, 'appointment_notes')
     return {
       // Secretaries learn that a note exists, never what it says.
@@ -128,8 +134,8 @@ export function registerScheduleRoutes(app: Hono) {
         ...row,
         notes: mayRead ? row.notes : null,
         hasNotes: Boolean(row.notes),
-        // Someone who replied STOP doesn't get texts, whatever they checked when they booked.
-        textsOk: row.textsOk && !stopped.has(`${numberFor(organization)} ${toMobile(row.phone)}`) && !whyNotInTest(ward, toMobile(row.phone)),
+        // Whether they'd get texts about it now.
+        textsOk: row.textsOk && getsTexts(row.phone, organization) && !stopped.has(`${numberFor(organization)} ${toMobile(row.phone)}`) && !whyNotInTest(ward, toMobile(row.phone)),
       })),
       texts: textingMode(ward) !== 'off',
       types,
@@ -143,9 +149,6 @@ export function registerScheduleRoutes(app: Hono) {
   leaderRoute(app, 'POST /api/portal/appointments', 'appointments', { input: portalBookingInput }, async ({ body, user, ward }) => {
     const presidency = presidencyOf(user.role)
     if (body.startsAt < new Date()) throw badRequest('Choose a time that hasn’t passed.')
-    if (body.textsOk && whyNotInTest(ward, toMobile(body.phone))) {
-      throw badRequest('Texting is still being tested, so we can’t text them yet. Uncheck the box to book.')
-    }
     const [leader, types] = await Promise.all([
       leaderTaking(ward, body.leaderId, presidency),
       db.select().from(appointmentTypes).where(and(eq(appointmentTypes.id, body.typeId), ownTypes(ward, presidency))),
@@ -159,7 +162,7 @@ export function registerScheduleRoutes(app: Hono) {
         leaderName: leader.name,
         endsAt: new Date(body.startsAt.getTime() + type.minutes * MINUTE),
         manageToken: linkToken(),
-        textsOk: body.textsOk === true && textingMode(ward) !== 'off',
+        textsOk: ward.texting,
         memberId: memberWith(ward, toMobile(body.phone)),
       })
       .onConflictDoNothing()

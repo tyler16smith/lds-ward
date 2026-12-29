@@ -1,4 +1,18 @@
-import { firstText, NO_TEXT_REASONS, signedText, ORGANIZATION_LABELS, type Gender, type NoTextReason, type NumberGroup, type Organization } from './texting.ts'
+import {
+  firstText,
+  isTurnedOff,
+  NO_TEXT_REASONS,
+  numberForList,
+  ORGANIZATION_LABELS,
+  signedText,
+  usualCategory,
+  type Gender,
+  type NoTextReason,
+  type NumberGroup,
+  type Organization,
+  type TextCategory,
+  type TurnedOff,
+} from './texting.ts'
 import { addDays, addMonths, wardTime, weekday } from './time.ts'
 
 /** Texting a list: who is on it, what each person's text says, and when it may go. */
@@ -18,18 +32,29 @@ export const INVITE_DAYS = 60
 
 // Who
 
-export type Person = {
+export type Person = TurnedOff & {
   id: number
   name: string
   gender: Gender | null
   organization: Organization | null
-  /** Why we can't text them, or null if we can. */
+  /** Why we can't text them about anything, or null if we can. blockedFrom() also counts what they turned off. */
   blocked: NoTextReason | null
   /** Whether the ward has texted them before. The first text says who we are and how to stop. */
   textedBefore: boolean
   /** Appointments they have, or had, by type. */
   booked: { typeId: number; at: Date | string }[]
 }
+
+/** Which number a list goes from, and what it's about. */
+export type Sender = { group: NumberGroup; category: TextCategory }
+export const usualSender = (organization: Organization | null, typeId: number | null): Sender => ({
+  group: numberForList(organization, typeId),
+  category: usualCategory(organization, typeId),
+})
+
+/** Why someone can't get this list, or null if they can. */
+export const blockedFrom = (person: Pick<Person, 'blocked'> & TurnedOff, { group, category }: Sender): NoTextReason | null =>
+  person.blocked ?? (isTurnedOff(person, group, category) ? 'turned_off' : null)
 
 /** Whether someone has an appointment of this type on or after an instant. */
 export const hasBooked = (person: Pick<Person, 'booked'>, typeId: number, since: Date) =>
@@ -117,12 +142,12 @@ export function whyNotNextOn(nextOn: string, week: number | null, today: string)
 }
 
 /** Who a repeating list goes to right now. Someone who already has the appointment coming up doesn't need the link. */
-export function whoGetsRepeat(people: Person[], groups: Group[], rule: RepeatRule, typeId: number | null, now = new Date()) {
+export function whoGetsRepeat(people: Person[], groups: Group[], rule: RepeatRule, typeId: number | null, sender: Sender, now = new Date()) {
   const changed = new Set(rule.changed)
   const since = new Date(now.getTime() - rule.withinDays * 24 * 60 * 60 * 1000)
   return people.filter(
     (p) =>
-      !p.blocked &&
+      !blockedFrom(p, sender) &&
       inGroup(p, rule.who, groups) &&
       isChosen(p.id, rule.who, changed) &&
       !(rule.notBooked !== null && hasBooked(p, rule.notBooked, since)) &&

@@ -27,6 +27,7 @@ import Sacrament from './Sacrament'
 import Schedules from './Schedules'
 import Signups from './Signups'
 import SiteSettings from './SiteSettings'
+import TextWards from './TextWards'
 
 /** The screen for each part of the menu in lib/nav.ts, which also says who sees it. */
 const screens: Record<PortalSlug, (user: SessionUser) => ReactNode> = {
@@ -49,6 +50,7 @@ const screens: Record<PortalSlug, (user: SessionUser) => ReactNode> = {
   schedules: (user) => <Schedules role={user.role} />,
   settings: () => <SiteSettings />,
   signups: () => <Signups />,
+  'text-wards': () => <TextWards />,
 }
 
 const problems: Record<SignInProblem, string> = {
