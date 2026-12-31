@@ -19,8 +19,9 @@ const NO_USER_HASH = '$2b$10$4ObExpu2nlWPwKkmuzmJOeUG7bQjZDf9KWAUhdVMRj2aCeJbor9
 /** Saved in place of a password's hash. No password matches it. */
 const NO_PASSWORD = '!'
 
-/** The Google account of whoever runs the site. It can open every ward's portal. */
-const siteOwner = () => process.env.SITE_OWNER_EMAIL?.trim().toLowerCase() || null
+/** Whether this is a Google account of someone who runs the site, who can open every ward's portal. Commas separate them. */
+const isSiteOwner = (email: string) =>
+  email !== '' && (process.env.SITE_OWNER_EMAIL ?? '').split(',').some((owner) => owner.trim().toLowerCase() === email)
 
 export const accountColumns = {
   id: portalUsers.id,
@@ -83,7 +84,8 @@ export async function logout(c: Context) {
 
 /**
  * The owner's account in this ward: their own if its bishopric gave them one, or else one we make. What
- * someone writes belongs to an account in the same ward, so one account can't cover them all.
+ * someone writes belongs to an account in the same ward, so one account can't cover them all. Everyone who
+ * runs the site shares the one we make.
  */
 async function ownerAccount(email: string, ward: Pick<Ward, 'id'>) {
   const [own] = await db
@@ -103,7 +105,7 @@ async function ownerAccount(email: string, ward: Pick<Ward, 'id'>) {
 
 /** Signs in whoever Google says this is. `ward` is where they started. Null if they have no account. */
 export async function loginWithGoogle(c: Context, email: string, ward: Ward): Promise<{ ward: string } | null> {
-  if (email === siteOwner()) {
+  if (isSiteOwner(email)) {
     await startSession(c, await ownerAccount(email, ward), email)
     return { ward: ward.slug }
   }
@@ -141,8 +143,8 @@ export async function currentUser(c: Context, ward?: Pick<Ward, 'id'>): Promise<
   if (!found) return null
   const { ownerEmail, ...user } = found
   if (ownerEmail === null) return user
-  // Changing the setting ends the old owner's sessions.
-  if (ownerEmail !== siteOwner()) return null
+  // Taking someone out of the setting ends their sessions.
+  if (!isSiteOwner(ownerEmail)) return null
   if (!ward || ward.id === user.wardId) return { ...user, mustChangePassword: false }
   const userId = await ownerAccount(ownerEmail, ward)
   await db.update(sessions).set({ userId }).where(eq(sessions.id, id))

@@ -157,6 +157,21 @@ describe('the site’s owner', () => {
     expect((await call('GET', '/api/portal/events', { cookie })).status).toBe(401)
   })
 
+  it('can be several people, and taking one out ends only their sessions', async () => {
+    vi.stubEnv('SITE_OWNER_EMAIL', 'Owner@Example.com, Second@Example.com,')
+    const first = (await google(OWNER)).cookie!
+    const second = (await google('second@example.com')).cookie!
+    for (const cookie of [first, second]) {
+      for (const ward of [FIRST_WARD, SECOND_WARD]) expect(await me(cookie, ward)).toMatchObject({ ward, role: 'site_owner' })
+    }
+    for (const email of ['', 'example.com', 'owner@example.com, second@example.com']) {
+      expect((await google(email)).cookie).toBeUndefined()
+    }
+    vi.stubEnv('SITE_OWNER_EMAIL', OWNER)
+    expect((await call('GET', '/api/portal/events', { cookie: first })).status).toBe(200)
+    expect((await call('GET', '/api/portal/events', { cookie: second })).status).toBe(401)
+  })
+
   it('has an account no ward can change, give out or sign in to', async () => {
     await google(OWNER)
     const [account] = await db.select().from(portalUsers)
