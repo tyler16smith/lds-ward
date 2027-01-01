@@ -6,11 +6,14 @@ One site for any number of wards, each at its own address, like `/provo-ysa-172`
 
 ## Local setup
 
-You need Node 24 and Docker.
+You need Node 24 and a free [Neon](https://neon.com) account.
+
+1. In Neon, create your own project just for local work. Never use a branch of the real one, because a branch copies real members.
+2. Run `cp .env.example .env`.
+3. In `.env`, put the project's connection string in `DATABASE_URL`, and the host from it (the part between `@` and the next `/`) in `LOCAL_DATABASE_HOST`. That tells scripts they may change and erase this database, so never put the real one's host there.
+4. Install, create the tables with made-up data, and start the site:
 
 ```bash
-docker run -d --name lds-ward-postgres -p 127.0.0.1:5435:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=ysa172 -v lds-ward-postgres:/var/lib/postgresql/data postgres:17
-cp .env.example .env
 npm install
 npm run setup
 npm run dev
@@ -20,9 +23,7 @@ npm run dev
 - API: http://localhost:3001
 - Portal: http://localhost:5173/provo-ysa-172/portal, with the emails and password from your `.env`
 
-Seeding only fills an empty database. `npm run db:seed -- --reset` erases a local database and starts over.
-
-To use Neon instead of Docker, make a separate project just for local work, never a branch of the real one, because a branch copies real members. Put its connection string in `DATABASE_URL` and its host in `LOCAL_DATABASE_HOST`, so scripts know they may change and erase it.
+Seeding only fills an empty database. `npm run db:seed -- --reset` erases your local database and starts over.
 
 ## Checks
 
