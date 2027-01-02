@@ -19,6 +19,7 @@ import { sql } from 'drizzle-orm'
 import type { Role } from '../shared/permissions.ts'
 import { VACANT, type Area } from '../shared/callings.ts'
 import type { SurveyPayload } from '../shared/inputs.ts'
+import type { AnswerKind, BuiltIn } from '../shared/survey.ts'
 import type { RepeatRule, SkipReason } from '../shared/outreach.ts'
 import type { TemplateKey } from '../shared/templates.ts'
 import type { Gender, NumberGroup, ReportReason, Organization, TextCategory, TextStatus } from '../shared/texting.ts'
@@ -89,6 +90,8 @@ export const settings = pgTable('settings', {
   groupmeUrl: text('groupme_url'),
   welcomeLetter: text('welcome_letter').notNull(),
   semester: text('semester').notNull().default('Winter 2027'),
+  // The survey's built-in questions this ward doesn't ask.
+  surveyOff: jsonb('survey_off').$type<BuiltIn[]>().notNull().default([]),
 })
 
 /**
@@ -294,6 +297,19 @@ export const members = pgTable('members', {
   textConsentSource: text('text_consent_source').$type<'survey' | 'leader'>(),
   textConsentBy: integer('text_consent_by').references((): AnyPgColumn => portalUsers.id, { onDelete: 'set null' }),
 }, (table) => [uniqueIndex('members_ward').on(table.wardId, table.id)])
+
+/** Questions a ward added to its survey. Answers are saved with the question's words, not its id. See shared/survey.ts. */
+export const surveyQuestions = pgTable('survey_questions', {
+  id: serial('id').primaryKey(),
+  wardId: wardId(),
+  label: text('label').notNull(),
+  hint: text('hint'),
+  kind: text('kind').$type<AnswerKind>().notNull(),
+  // Only for the kind "choice".
+  choices: jsonb('choices').$type<string[]>().notNull().default([]),
+  required: boolean('required').notNull().default(false),
+  sortOrder: integer('sort_order').notNull().default(0),
+}, (table) => [uniqueIndex('survey_questions_ward').on(table.wardId, table.id)])
 
 export const surveyResponses = pgTable('survey_responses', {
   id: serial('id').primaryKey(),

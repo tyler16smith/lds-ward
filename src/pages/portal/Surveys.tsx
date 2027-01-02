@@ -44,6 +44,13 @@ function Answers({ survey }: { survey: Survey }) {
             )
           )
         })}
+        {/* The ward's own questions can be long, so each answer goes under its question. */}
+        {survey.payload.answers?.map(({ question, answer }, i) => (
+          <div key={i} className="mt-1">
+            <dt className="font-semibold break-words">{question}</dt>
+            <dd className="break-words whitespace-pre-line">{answer}</dd>
+          </div>
+        ))}
       </dl>
     </div>
   )

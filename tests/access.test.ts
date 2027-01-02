@@ -34,6 +34,8 @@ describe('who can call what', () => {
       'GET /api/rsvp',
       'GET /api/sacrament',
       'GET /api/site',
+      // What the survey asks, which anyone filling it out sees. Never anyone's answers.
+      'GET /api/survey',
       'GET /api/texts',
       'GET /api/wards',
       'POST /api/appointments/book',

@@ -53,6 +53,7 @@ import {
   surveyResponses,
   wards,
 } from '../schema.ts'
+import { readAnswers, surveyFormOf } from '../survey.ts'
 import { linkToken } from '../tokens.ts'
 import { appointmentChanged, memberWith } from '../texting.ts'
 import { offersTexts } from '../sms.ts'
@@ -336,10 +337,15 @@ export function registerPublicRoutes(app: Hono) {
     return ok
   })
 
+  publicRoute(app, 'GET /api/survey', {}, ({ ward }) => surveyFormOf(ward))
+
   // Anyone can send this, so it waits for a leader to add the person to the directory.
   publicRoute(app, 'POST /api/survey', {}, async ({ c, ward }) => {
     const form = await readForm(c)
-    const payload = parse(surveyInput, Object.fromEntries(form))
+    const { off, questions } = await surveyFormOf(ward)
+    // A page left open can still show a question the ward has turned off since.
+    for (const name of off) form.delete(name)
+    const payload = { ...parse(surveyInput, Object.fromEntries(form)), answers: readAnswers(form, questions) }
     const photo = form.get('photo')
     const photoUrl = photo instanceof File && photo.size > 0 ? await saveUpload(photo) : null
     await db.insert(surveyResponses).values({ wardId: ward.id, payload, photoUrl })

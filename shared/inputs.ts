@@ -3,6 +3,7 @@ import { AREAS } from './callings.ts'
 import { MAX_IMPORT } from './memberImport.ts'
 import { FIRST_NAME, LAST_WEEK, LINK, REPEAT_MONTHS, unknownBlanks } from './outreach.ts'
 import { ROLES } from './permissions.ts'
+import { ANSWER_KINDS, BUILT_IN, MAX_CHOICES, type SurveyAnswer } from './survey.ts'
 import { TEMPLATE_KEYS } from './templates.ts'
 import { GENDERS, MAX_TEXT, NEEDS_MOBILE, NUMBER_GROUPS, ORGANIZATIONS, REPORT_REASONS, TEXT_CATEGORIES, toMobile, type ReportReason } from './texting.ts'
 import { isWardSlug } from './wards.ts'
@@ -137,6 +138,29 @@ export const surveyInput = z.object({
   about: optional('About you', 5000),
   gender,
 })
+
+/** Turning one of the survey's built-in questions on or off. */
+export const surveyBuiltInInput = z.object({
+  question: z.enum(BUILT_IN, { error: 'Choose a question from the list.' }),
+  on: z.boolean(),
+})
+
+/** A question a ward adds to its survey. */
+export const surveyQuestionInput = z
+  .object({
+    label: required('Question', 200),
+    hint: optional('Help text', 300),
+    kind: z.enum(ANSWER_KINDS, { error: 'Choose how people answer.' }),
+    choices: z
+      .array(required('Each choice', 200))
+      .max(MAX_CHOICES, `Use at most ${MAX_CHOICES} choices.`)
+      .default([])
+      .transform((choices) => [...new Set(choices)]),
+    required: z.boolean().default(false),
+    sortOrder: z.number({ error: 'Position must be a number.' }).int('Position must be a whole number.').min(-9999).max(9999).default(0),
+  })
+  .refine(({ kind, choices }) => kind !== 'choice' || choices.length >= 2, 'Add at least two different choices.')
+  .transform((question) => (question.kind === 'choice' ? question : { ...question, choices: [] }))
 
 export const photoInput = z.object({
   activity: optional('Activity'),
@@ -485,4 +509,5 @@ export const accountUpdateInput = z.object({
   leaderId: id('A leader').nullish(),
 })
 
-export type SurveyPayload = z.output<typeof surveyInput>
+/** What someone sent. `answers` are to the questions their ward added, and surveys from before that have none. */
+export type SurveyPayload = z.output<typeof surveyInput> & { answers?: SurveyAnswer[] }

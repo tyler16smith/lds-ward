@@ -28,6 +28,7 @@ import Sacrament from './Sacrament'
 import Schedules from './Schedules'
 import Signups from './Signups'
 import SiteSettings from './SiteSettings'
+import SurveyQuestions from './SurveyQuestions'
 import TextSafety from './TextSafety'
 import TextWards from './TextWards'
 
@@ -52,6 +53,7 @@ const screens: Record<PortalSlug, (user: SessionUser) => ReactNode> = {
   schedules: (user) => <Schedules role={user.role} />,
   settings: () => <SiteSettings />,
   signups: () => <Signups />,
+  survey: () => <SurveyQuestions />,
   'text-safety': () => <TextSafety />,
   'text-wards': () => <TextWards />,
 }

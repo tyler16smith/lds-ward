@@ -7,6 +7,7 @@ import {
   CalendarSync,
   Church,
   ClipboardList,
+  ClipboardPen,
   DoorOpen,
   HandHeart,
   HeartHandshake,
@@ -91,6 +92,7 @@ export type PortalSlug =
   | 'schedules'
   | 'settings'
   | 'signups'
+  | 'survey'
   | 'text-safety'
   | 'text-wards'
 
@@ -142,6 +144,7 @@ const leaderGroups: { title?: string; items: LeaderItem[] }[] = [
     title: 'Settings',
     items: [
       portal('settings', 'Site settings', Settings, 'settings'),
+      portal('survey', 'Ward survey', ClipboardPen, 'settings'),
       portal('text-wards', 'Wards that text', MessageSquareLock, 'text_wards'),
       portal('text-safety', 'Texting safety', ShieldAlert, 'text_wards'),
       portal('accounts', 'Portal accounts', KeyRound, 'accounts'),

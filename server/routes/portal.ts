@@ -10,8 +10,11 @@ import {
   rsvpEventInput,
   sacramentInput,
   settingsInput,
+  surveyBuiltInInput,
+  surveyQuestionInput,
 } from '../../shared/inputs.ts'
 import { can } from '../../shared/permissions.ts'
+import { MAX_QUESTIONS } from '../../shared/survey.ts'
 import { organizationFor, toMobile } from '../../shared/texting.ts'
 import { matchMembers } from '../../shared/memberImport.ts'
 import { addWithCallings, callingsByMember, release } from '../callings.ts'
@@ -36,6 +39,7 @@ import {
   rsvpResponses,
   sacramentPrograms,
   settings,
+  surveyQuestions,
   surveyResponses,
 } from '../schema.ts'
 import { isSignedUp } from '../signups.ts'
@@ -49,6 +53,30 @@ export function registerPortalRoutes(app: Hono) {
   // Site settings
   leaderRoute(app, 'PUT /api/portal/settings', 'settings', { input: settingsInput.partial() }, async ({ body, ward }) => {
     only(await db.update(settings).set(changes(body)).where(eq(settings.id, ward.id)).returning({ id: settings.id }))
+    return ok
+  })
+
+  // What the ward survey asks. GET /api/survey reads it.
+  leaderRoute(app, 'PUT /api/portal/survey', 'settings', { input: surveyBuiltInInput }, async ({ body: { question, on }, ward }) => {
+    // Changes only this question, so two leaders at once don't undo each other.
+    const others = sql`${settings.surveyOff} - ${question}::text`
+    const surveyOff = on ? others : sql`(${others}) || to_jsonb(${question}::text)`
+    only(await db.update(settings).set({ surveyOff }).where(eq(settings.id, ward.id)).returning({ id: settings.id }))
+    return ok
+  })
+  leaderRoute(app, 'POST /api/portal/survey/questions', 'settings', { input: surveyQuestionInput }, async ({ body, ward }) => {
+    if ((await db.$count(surveyQuestions, inWard(surveyQuestions, ward))) >= MAX_QUESTIONS) {
+      throw conflict(`A survey can have up to ${MAX_QUESTIONS} questions of your own. Delete one first.`)
+    }
+    await db.insert(surveyQuestions).values({ ...body, wardId: ward.id })
+    return ok
+  })
+  leaderRoute(app, 'PUT /api/portal/survey/questions/:id', 'settings', { input: surveyQuestionInput }, async ({ id, body, ward }) => {
+    only(await db.update(surveyQuestions).set(body).where(inWard(surveyQuestions, ward, eq(surveyQuestions.id, id))).returning({ id: surveyQuestions.id }))
+    return ok
+  })
+  leaderRoute(app, 'DELETE /api/portal/survey/questions/:id', 'settings', {}, async ({ id, ward }) => {
+    only(await db.delete(surveyQuestions).where(inWard(surveyQuestions, ward, eq(surveyQuestions.id, id))).returning({ id: surveyQuestions.id }))
     return ok
   })
 

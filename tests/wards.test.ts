@@ -60,6 +60,7 @@ async function setUp() {
       memberId: id, manageToken: token(wardId), notes: name,
     })
     await db.insert(t.sacramentPrograms).values({ wardId, date: DAY, presiding: name, published: true })
+    await db.insert(t.surveyQuestions).values({ wardId, label: name, kind: 'short' })
     await db.insert(t.surveyResponses).values({ wardId, payload: { fullName: name } as SurveyPayload })
     await db.insert(t.prayerRequests).values({ wardId, name })
     await db.insert(t.dateNights).values({ wardId, host: name, activity: name, guySpots: 5, girlSpots: 5, meetAt: name, manageToken: token(wardId) })
@@ -203,6 +204,8 @@ const withIds: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'POST /api/portal/leaders/:id/release': () => undefined,
   'PUT /api/portal/members/:id': () => ({ name: 'New' }),
   'DELETE /api/portal/members/:id': () => undefined,
+  'PUT /api/portal/survey/questions/:id': () => ({ label: 'New', kind: 'long' }),
+  'DELETE /api/portal/survey/questions/:id': () => undefined,
   'POST /api/portal/surveys/:id/add': () => undefined,
   'DELETE /api/portal/surveys/:id': () => undefined,
   'DELETE /api/portal/hegroups/:id': () => undefined,
@@ -261,6 +264,8 @@ const others: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'POST /api/portal/hegroups': () => ({ name: 'New', semester: 'Winter 2027' }),
   'POST /api/portal/sacrament': () => ({ date: DAY }),
   'POST /api/portal/rsvp': () => ({ title: 'New' }),
+  'PUT /api/portal/survey': () => ({ question: 'major', on: false }),
+  'POST /api/portal/survey/questions': () => ({ label: 'New', kind: 'choice', choices: ['A', 'B'] }),
   'PUT /api/portal/settings': () => ({
     wardName: 'New', shortName: 'New', city: 'New', stakeName: 'New', tagline: 'New', sacramentTime: '1', secondHourTime: '2',
     address: 'New', mapsQuery: 'New', welcomeLetter: 'New', semester: 'New',

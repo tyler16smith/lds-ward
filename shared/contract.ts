@@ -4,6 +4,7 @@ import type { GoogleMode } from './calendars.ts'
 import type * as inputs from './inputs.ts'
 import type { Person, Result, SkipReason } from './outreach.ts'
 import type { Role } from './permissions.ts'
+import type { BuiltIn } from './survey.ts'
 import type { OpenTime } from './schedule.ts'
 import type { NoTextReason, NumberGroup, ReportReason, TextingMode, TextStats, TurnedOff } from './texting.ts'
 
@@ -32,6 +33,9 @@ export type AppointmentSlot = Row<typeof tables.appointmentSlots>
 export type SacramentProgram = Row<typeof tables.sacramentPrograms>
 export type Member = Omit<Row<typeof tables.members>, 'calling' | 'textConsentAt' | 'textConsentSource' | 'textConsentBy'>
 export type Survey = Row<typeof tables.surveyResponses>
+export type SurveyQuestion = Row<typeof tables.surveyQuestions>
+/** What a ward's survey asks: the built-in questions it turned off, and its own, in order. */
+export type SurveyForm = { off: BuiltIn[]; questions: SurveyQuestion[] }
 export type PrayerRequest = Row<typeof tables.prayerRequests>
 export type Photo = Row<typeof tables.photos>
 export type HeGroup = Row<typeof tables.heGroups>
@@ -265,6 +269,8 @@ export type Api = Contract<{
   'POST /api/texts/report': { body: Input<typeof inputs.reportInput>; res: Ok }
   /** Forgets the phone in this browser. */
   'POST /api/texts/signout': { res: Ok }
+  /** Never anyone's answers. Leaders use it too, to change the questions. */
+  'GET /api/survey': { res: SurveyForm }
   'POST /api/survey': { body: FormData; res: Ok }
   'POST /api/prayer': { body: Input<typeof inputs.prayerInput>; res: Ok }
   'GET /api/datenight': { res: DateNight[] }
@@ -478,6 +484,11 @@ export type Api = Contract<{
   }
   'PUT /api/portal/members/:id': { body: Partial<Input<typeof inputs.memberInput>>; res: Ok }
   'DELETE /api/portal/members/:id': { res: Ok }
+  /** Turns a built-in question on or off. */
+  'PUT /api/portal/survey': { body: Input<typeof inputs.surveyBuiltInInput>; res: Ok }
+  'POST /api/portal/survey/questions': { body: Input<typeof inputs.surveyQuestionInput>; res: Ok }
+  'PUT /api/portal/survey/questions/:id': { body: Input<typeof inputs.surveyQuestionInput>; res: Ok }
+  'DELETE /api/portal/survey/questions/:id': { res: Ok }
   'GET /api/portal/surveys': { res: Survey[] }
   'POST /api/portal/surveys/:id/add': { res: Ok }
   'DELETE /api/portal/surveys/:id': { res: Ok }
