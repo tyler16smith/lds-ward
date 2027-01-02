@@ -17,7 +17,7 @@ const SESSION_MS = 14 * 24 * 60 * 60 * 1000
 const NO_USER_HASH = '$2b$10$4ObExpu2nlWPwKkmuzmJOeUG7bQjZDf9KWAUhdVMRj2aCeJbor93q'
 
 /** Saved in place of a password's hash. No password matches it. */
-const NO_PASSWORD = '!'
+export const NO_PASSWORD = '!'
 
 /** Whether this is a Google account of someone who runs the site, who can open every ward's portal. Commas separate them. */
 const isSiteOwner = (email: string) =>

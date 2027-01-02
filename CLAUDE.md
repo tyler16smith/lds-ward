@@ -90,6 +90,14 @@ Work on `main`. Don't create pull requests, and don't leave work on a branch. Pu
 - A booking link from a list (`/b/<token>`) shows a first name and the appointment type, and nothing else about the member. A leader can turn off all of a list's links (`outreach.links_off`).
 - Don't log request bodies or member details, and don't put real people's details in tests.
 
+## Email
+
+- `sendMail()` in `server/mail.ts` is the only way to Resend, and `server/email-layout.ts` is the only design. Locally, without `MAIL_FROM`, emails are printed in the terminal. Previews never send.
+- We only email leaders about their own account. Members have no accounts and get no email.
+- No temporary passwords. A leader adds an account, then sends an invite as its own step. The emailed link (`server/password-links.ts`) lets someone choose a password, which also proves the email is theirs. It works once, only its hash is saved, and its secret stays after the `#` in the address.
+- `mustChangePassword` also means "hasn't set up their account yet". Google sign-in and the link both clear it.
+- Asking for a link never says whether the email has an account. Anyone can start a ward, so keep the limits on invites, and keep names that look like links out of emails (`plain()`).
+
 ## Callings
 
 - A `leaders` row belongs to one person. Replace someone with `release()` in `server/callings.ts`, which makes a new vacant row and ends the account linked to it (`portal_users.released_at`). They're signed out at once, and only the bishopric can let them back in. Never put a new person's name or `memberId` on a filled row, or they get the last one's appointments, hours and calendar.

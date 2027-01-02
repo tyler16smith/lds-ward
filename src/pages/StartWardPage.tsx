@@ -4,7 +4,7 @@ import { isWardSlug, suggestSlug } from '../../shared/wards.ts'
 import { Checkbox, Form, LinkCard, Page, TextField } from '../components/ui'
 import { api } from '../lib/api'
 import { read } from '../lib/forms'
-import { DISCLAIMER } from '../lib/site'
+import { DISCLAIMER } from '../../shared/about.ts'
 
 /** What a new ward sees first: its address to share, and what to fill in. */
 function Ready({ name, slug }: { name: string; slug: string }) {

@@ -446,13 +446,19 @@ export const passwordInput = z.object({
   newPassword,
 })
 
+const email = z.email('Enter a valid email address.').max(200).transform((value) => value.toLowerCase())
+const linkSecret = z.string().max(100)
+
+export const passwordLinkInput = z.object({ email })
+export const openLinkInput = z.object({ token: linkSecret })
+export const choosePasswordInput = z.object({ token: linkSecret, password: newPassword })
+
 const role = z.enum(ROLES, { error: 'Choose a role.' })
 
 export const accountInput = z.object({
   name: required('Name'),
-  email: z.email('Enter a valid email address.').max(200).transform((value) => value.toLowerCase()),
+  email,
   role,
-  password: newPassword,
   leaderId: id('A leader').nullish(),
 })
 
@@ -476,7 +482,6 @@ export const newWardInput = z.object({
 export const accountUpdateInput = z.object({
   name: required('Name'),
   role,
-  password: newPassword,
   leaderId: id('A leader').nullish(),
 })
 

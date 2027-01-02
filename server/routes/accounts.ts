@@ -1,7 +1,16 @@
-import { asc, eq, ne } from 'drizzle-orm'
+import { and, asc, eq, ne } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
-import { accountInput, accountUpdateInput, loginInput, newWardInput, passwordInput } from '../../shared/inputs.ts'
+import {
+  accountInput,
+  accountUpdateInput,
+  choosePasswordInput,
+  loginInput,
+  newWardInput,
+  openLinkInput,
+  passwordInput,
+  passwordLinkInput,
+} from '../../shared/inputs.ts'
 import { presidencyOf, type Role } from '../../shared/permissions.ts'
 import type { SignInProblem } from '../../shared/signIn.ts'
 import { sayTime, wardInstant, wardToday } from '../../shared/time.ts'
@@ -9,11 +18,11 @@ import {
   accountColumns,
   changePassword,
   currentUser,
-  hashPassword,
   hasSession,
   login,
   loginWithGoogle,
   logout,
+  NO_PASSWORD,
   startSession,
   userById,
 } from '../auth.ts'
@@ -22,11 +31,24 @@ import { disconnectGoogle, pushAppointments } from '../calendars.ts'
 import { db } from '../db.ts'
 import { finishSignIn, googleMode, signInPage } from '../google.ts'
 import { secureCookies } from '../host.ts'
-import { badRequest, changes, conflict, only, unauthorized, unavailable } from '../http.ts'
+import { badRequest, changes, conflict, notFound, only, unauthorized, unavailable } from '../http.ts'
+import { mailMode, NO_MAIL } from '../mail.ts'
 import { addWard, semesterOf, welcomeLetter } from '../new-ward.ts'
-import { clearLimit, clientAddress, limit, LOGIN_ADDRESS_LIMIT, LOGIN_LIMIT, NEW_WARD_LIMIT, purgeLimits } from '../rate-limit.ts'
+import { choosePassword, readLink, sendInvite, sendPasswordLink } from '../password-links.ts'
+import {
+  clearLimit,
+  clientAddress,
+  INVITE_LIMIT,
+  limit,
+  LOGIN_ADDRESS_LIMIT,
+  LOGIN_LIMIT,
+  NEW_WARD_LIMIT,
+  PASSWORD_LINK_LIMIT,
+  purgeLimits,
+  WARD_INVITE_LIMIT,
+} from '../rate-limit.ts'
 import { leaderRoute, rawRoute, siteRoute } from '../route.ts'
-import { leaders, portalUsers, sessions, textThreads } from '../schema.ts'
+import { leaders, portalUsers, textThreads } from '../schema.ts'
 import { seal, unseal } from '../seal.ts'
 import { inWard, wardAt, type Ward } from '../ward.ts'
 
@@ -43,6 +65,8 @@ const canUseGoogle = () => googleMode() === 'on'
 function mustHaveGoogle() {
   if (!canUseGoogle()) throw unavailable('Signing in with Google isn’t set up for this site yet.')
 }
+
+const linkEnded = () => notFound('This link has been used or has expired.')
 
 /** The site owner's account isn't the ward's to change. */
 const wardsOwn = ne(portalUsers.role, 'site_owner')
@@ -112,7 +136,28 @@ export function registerAccountRoutes(app: Hono) {
   siteRoute(app, 'GET /api/portal/me', {}, async ({ c }) => {
     const slug = c.req.query('ward')
     const ward = slug && hasSession(c) ? await wardAt(slug) : undefined
-    return { user: await currentUser(c, ward), googleSignIn: canUseGoogle() }
+    return { user: await currentUser(c, ward), googleSignIn: canUseGoogle(), emailLinks: mailMode() !== 'off' }
+  })
+
+  siteRoute(app, 'POST /api/portal/link', { input: passwordLinkInput, limit: LOGIN_ADDRESS_LIMIT }, async ({ body }) => {
+    if (mailMode() === 'off') throw unavailable('Email isn’t set up for this site yet.')
+    await limit('password-link', body.email, PASSWORD_LINK_LIMIT)
+    // Nobody waits for it, or how long this took would tell whether the email has an account.
+    after('Emailing a password link', () => sendPasswordLink(body.email))
+    return ok
+  })
+
+  siteRoute(app, 'POST /api/portal/link/check', { input: openLinkInput, limit: LOGIN_ADDRESS_LIMIT }, async ({ body }) => {
+    const found = await readLink(body.token)
+    if (!found) throw linkEnded()
+    return found
+  })
+
+  siteRoute(app, 'POST /api/portal/link/password', { input: choosePasswordInput, limit: LOGIN_ADDRESS_LIMIT }, async ({ c, body }) => {
+    const userId = await choosePassword(body.token, body.password)
+    if (!userId) throw linkEnded()
+    await startSession(c, userId)
+    return { user: await userById(userId) }
   })
 
   rawRoute(app, 'GET /api/portal/google', 'Nothing. It only leads to Google', mustHaveGoogle, async (c) => {
@@ -160,20 +205,41 @@ export function registerAccountRoutes(app: Hono) {
   })
 
   leaderRoute(app, 'GET /api/portal/accounts', 'accounts', {}, ({ ward }) =>
-    db.select(accountColumns).from(portalUsers).where(inWard(portalUsers, ward)).orderBy(asc(portalUsers.name)),
+    db
+      .select({ ...accountColumns, invitedAt: portalUsers.invitedAt })
+      .from(portalUsers)
+      .where(inWard(portalUsers, ward))
+      .orderBy(asc(portalUsers.name)),
   )
 
   leaderRoute(app, 'POST /api/portal/accounts', 'accounts', { input: accountInput }, async ({ body, ward }) => {
-    const { password, ...account } = body
-    await mustFit(ward, account.role, account.leaderId)
+    await mustFit(ward, body.role, body.leaderId)
     const rows = await db
       .insert(portalUsers)
-      .values({ ...account, wardId: ward.id, passwordHash: await hashPassword(password), mustChangePassword: true })
+      .values({ ...body, wardId: ward.id, passwordHash: NO_PASSWORD, mustChangePassword: true })
       .onConflictDoNothing({ target: portalUsers.email })
       .returning(accountColumns)
     // It may be in another ward. Say no more than that it's taken.
     if (rows.length === 0) throw conflict('That email already has an account.')
     return rows[0]
+  })
+
+  leaderRoute(app, 'POST /api/portal/accounts/:id/invite', 'accounts', {}, async ({ id, ward }) => {
+    const mine = inWard(portalUsers, ward, eq(portalUsers.id, id), wardsOwn)
+    const account = only(await db.select(accountColumns).from(portalUsers).where(mine))
+    if (account.releasedAt) throw conflict('They were released. Let them back in first.')
+    if (!account.mustChangePassword) throw conflict('They’ve already set up their account.')
+    if (mailMode() === 'off') throw unavailable(NO_MAIL)
+    await limit('invite', String(id), INVITE_LIMIT)
+    await limit('ward-invites', String(ward.id), WARD_INVITE_LIMIT)
+    await sendInvite(ward, id)
+    // Accounts used to start with a temporary password that a leader knew. The link replaces it, unless they
+    // finished setting up in the meantime.
+    await db
+      .update(portalUsers)
+      .set({ invitedAt: new Date(), passwordHash: NO_PASSWORD })
+      .where(and(mine, eq(portalUsers.mustChangePassword, true)))
+    return ok
   })
 
   // Leaders can't change or remove their own account here, so someone with
@@ -184,27 +250,22 @@ export function registerAccountRoutes(app: Hono) {
     'accounts',
     { input: accountUpdateInput.partial() },
     async ({ id, body, user, ward }) => {
-      if (id === user.id && (body.role !== undefined || body.password !== undefined)) {
+      if (id === user.id && body.role !== undefined) {
         throw badRequest('Ask another leader to change your role. You can change your own password from your account.')
       }
-      const { password, ...rest } = body
-      if (rest.role !== undefined || rest.leaderId !== undefined) {
+      if (body.role !== undefined || body.leaderId !== undefined) {
         const now = only(await db.select().from(portalUsers).where(inWard(portalUsers, ward, eq(portalUsers.id, id))))
-        await mustFit(ward, rest.role ?? now.role, rest.leaderId === undefined ? now.leaderId : rest.leaderId)
+        await mustFit(ward, body.role ?? now.role, body.leaderId === undefined ? now.leaderId : body.leaderId)
       }
-      const values = password
-        ? { ...rest, passwordHash: await hashPassword(password), mustChangePassword: true }
-        : rest
       only(
         await db
           .update(portalUsers)
-          .set(changes(values))
+          .set(changes(body))
           .where(inWard(portalUsers, ward, eq(portalUsers.id, id), wardsOwn))
           .returning({ id: portalUsers.id }),
       )
       // They may not be able to open those conversations now.
-      if (rest.role !== undefined) await db.update(textThreads).set({ assignedTo: null }).where(inWard(textThreads, ward, eq(textThreads.assignedTo, id)))
-      if (password) await db.delete(sessions).where(eq(sessions.userId, id))
+      if (body.role !== undefined) await db.update(textThreads).set({ assignedTo: null }).where(inWard(textThreads, ward, eq(textThreads.assignedTo, id)))
       // A different leader means different appointments on their calendar.
       if (body.leaderId !== undefined) after('Updating calendars', () => pushAppointments({ userId: id }))
       return ok

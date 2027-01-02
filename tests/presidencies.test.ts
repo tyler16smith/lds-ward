@@ -342,7 +342,7 @@ describe('who belongs to a presidency', () => {
 
   it('limits which leader its accounts can be, so nobody gets the bishop’s appointments on their calendar', async () => {
     const { bishop } = await setUp()
-    const body = { name: 'Jo', email: 'jo@example.com', role: 'elders_quorum', password: 'a long temporary one' }
+    const body = { name: 'Jo', email: 'jo@example.com', role: 'elders_quorum' }
     const add = (leaderId: number) => call('POST', '/api/portal/accounts', { cookie: bishop, body: { ...body, leaderId } })
     expect((await add(1)).status).toBe(400)
     expect((await add(2)).status).toBe(200)

@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Navigate, useParams, useSearchParams } from 'react-router-dom'
 import ErrorBoundary from '../../components/ErrorBoundary'
+import GoogleSignIn from '../../components/GoogleSignIn'
 import { SIGN_IN_PROBLEMS, type SignInProblem } from '../../../shared/signIn.ts'
-import { ButtonLink, Form, LoadError, Notice, Page, Spinner, TextField } from '../../components/ui'
+import { Form, LoadError, Notice, Page, PanelButton, Spinner, TextField } from '../../components/ui'
 import { api } from '../../lib/api'
 import { read } from '../../lib/forms'
 import { leaderMenu, type PortalSlug } from '../../lib/nav'
@@ -61,7 +62,41 @@ const problems: Record<SignInProblem, string> = {
   failed: 'Signing in with Google didn’t work. Try again, or use your password.',
 }
 
-function SignIn({ google, onDone }: { google: boolean; onDone: () => void }) {
+/** Emails a link, for a first password or a forgotten one. */
+function EmailLink() {
+  const [sent, setSent] = useState(false)
+  return (
+    <div className="mt-4">
+      {sent && (
+        <Notice tone="success" className="mb-3">
+          If that email has an account, a link is on its way. It works for an hour.
+        </Notice>
+      )}
+      <PanelButton label="Set or reset your password" variant="ghost" className="-ml-3">
+        <Form
+          submitLabel="Email me a link"
+          busyLabel="Sending…"
+          onSave={async (form) => {
+            setSent(false)
+            await api('POST /api/portal/link', { body: { email: read(form).text('email') } })
+            setSent(true)
+          }}
+        >
+          <TextField
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="username"
+            hint="The one your ward used for your account. We’ll send a link to choose a password."
+            required
+          />
+        </Form>
+      </PanelButton>
+    </div>
+  )
+}
+
+function SignIn({ google, emailLinks, onDone }: { google: boolean; emailLinks: boolean; onDone: () => void }) {
   const [params] = useSearchParams()
   const problem = SIGN_IN_PROBLEMS.find((p) => p === params.get('google'))
   return (
@@ -74,10 +109,7 @@ function SignIn({ google, onDone }: { google: boolean; onDone: () => void }) {
         )}
         {google && (
           <>
-            <ButtonLink variant="secondary" href={`/api/portal/google?ward=${wardSlug}`} className="w-full">
-              <img src="/google.svg" alt="" className="size-5" />
-              Continue with Google
-            </ButtonLink>
+            <GoogleSignIn />
             <p className="my-4 text-center text-sm text-muted">or use your password</p>
           </>
         )}
@@ -96,6 +128,7 @@ function SignIn({ google, onDone }: { google: boolean; onDone: () => void }) {
           <TextField label="Email" name="email" type="email" autoComplete="username" required />
           <TextField label="Password" name="password" type="password" autoComplete="current-password" required />
         </Form>
+        {emailLinks && <EmailLink />}
       </div>
     </Page>
   )
@@ -122,8 +155,9 @@ function Portal({ user, reload }: { user: SessionUser; reload: () => void }) {
 export default function PortalPage() {
   const request = useSession()
   if (request.data) {
-    const { user, googleSignIn } = request.data
-    return user ? <Portal user={user} reload={request.reload} /> : <SignIn google={googleSignIn} onDone={request.reload} />
+    const { user, googleSignIn, emailLinks } = request.data
+    if (user) return <Portal user={user} reload={request.reload} />
+    return <SignIn google={googleSignIn} emailLinks={emailLinks} onDone={request.reload} />
   }
   // Until we know who this is, there's no telling which screen it will be.
   if (!request.error) return <Spinner />

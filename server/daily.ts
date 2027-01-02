@@ -2,6 +2,7 @@ import { and, eq, isNotNull, lt, notExists, or, sql } from 'drizzle-orm'
 import { syncCalendars } from './calendars.ts'
 import { db } from './db.ts'
 import { deleteOldLinks } from './links.ts'
+import { deleteOldPasswordLinks } from './password-links.ts'
 import { deleteOldPhones } from './phones.ts'
 import { purgeLimits } from './rate-limit.ts'
 import { appointments, outreach, sessions, textMessages, textThreads } from './schema.ts'
@@ -57,6 +58,7 @@ const steps = {
   phonesForgotten: deleteOldPhones,
   heldTextsDeleted: deleteOldHeld,
   linksDeleted: deleteOldLinks,
+  passwordLinksDeleted: deleteOldPasswordLinks,
   reportsDeleted: deleteOldReports,
   calendarsSynced: syncCalendars,
 }

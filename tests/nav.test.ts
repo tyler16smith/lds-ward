@@ -21,7 +21,7 @@ it('every menu item leads to a page', () => {
 
 // A page nobody can find is a mistake. Add it to a menu, or to another item's `also`.
 it('every page belongs to a menu', () => {
-  const elsewhere = ['/b/:token', '/terms', '/privacy', '/design', '/portal/:section?', '*']
+  const elsewhere = ['/b/:token', '/password', '/terms', '/privacy', '/design', '/portal/:section?', '*']
   for (const { path, element } of routes) {
     if (element !== 'Navigate' && !elsewhere.includes(path)) expect(inMenus).toContain(path)
   }
@@ -67,7 +67,7 @@ it('leaders only see what their role may open', () => {
 
 // Texts, calendars and bookmarks from before there were several wards have addresses without one.
 // Pages added since then never had one: list them here.
-const NEW_PAGES: string[] = ['/texts']
+const NEW_PAGES: string[] = ['/texts', '/password']
 
 it('every page has a redirect from its old address', () => {
   for (const { path } of routes) {

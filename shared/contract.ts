@@ -195,6 +195,8 @@ export type Account = {
   /** When their calling ended. They can't sign in. */
   releasedAt: Date | null
 }
+/** `mustChangePassword` also means they haven't signed in to an account someone made for them. */
+type ListedAccount = Account & { invitedAt: Date | null }
 
 type Endpoint = { body?: unknown; query?: Record<string, string>; res: unknown }
 type Contract<T extends Record<`${'GET' | 'POST' | 'PUT' | 'DELETE'} /api/${string}`, Endpoint>> = T
@@ -284,17 +286,24 @@ export type Api = Contract<{
   'POST /api/portal/login': { body: Input<typeof inputs.loginInput>; res: { user: SessionUser } }
   'POST /api/portal/logout': { res: Ok }
   /** `ward` is the page's ward. It only matters to the site's owner, who can work in any of them. */
-  'GET /api/portal/me': { query: { ward?: string }; res: { user: SessionUser | null; googleSignIn: boolean } }
+  'GET /api/portal/me': { query: { ward?: string }; res: { user: SessionUser | null; googleSignIn: boolean; emailLinks: boolean } }
+  /** Emails a link to choose a password. Answers the same whether or not the email has an account. */
+  'POST /api/portal/link': { body: Input<typeof inputs.passwordLinkInput>; res: Ok }
+  /** Whose link it is. A POST, so its secret is never in an address. */
+  'POST /api/portal/link/check': { body: Input<typeof inputs.openLinkInput>; res: { email: string; isNew: boolean } }
+  'POST /api/portal/link/password': { body: Input<typeof inputs.choosePasswordInput>; res: { user: SessionUser } }
   'POST /api/portal/password': { body: Input<typeof inputs.passwordInput>; res: Ok }
 
   // Leaders only
   'GET /api/birthdays': { res: Pick<Member, 'id' | 'name' | 'birthday'>[] }
   'GET /api/flashcards': { res: { id: number; name: string; photoUrl: string }[] }
 
-  'GET /api/portal/accounts': { res: Account[] }
+  'GET /api/portal/accounts': { res: ListedAccount[] }
   'POST /api/portal/accounts': { body: Input<typeof inputs.accountInput>; res: Account }
   'PUT /api/portal/accounts/:id': { body: Partial<Input<typeof inputs.accountUpdateInput>>; res: Ok }
   'DELETE /api/portal/accounts/:id': { res: Ok }
+  /** Emails them a link to set up their account. */
+  'POST /api/portal/accounts/:id/invite': { res: Ok }
   /** Lets someone who was released sign in again. */
   'POST /api/portal/accounts/:id/restore': { res: Ok }
 

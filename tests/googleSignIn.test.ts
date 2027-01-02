@@ -177,9 +177,10 @@ describe('the site’s owner', () => {
     const [account] = await db.select().from(portalUsers)
     const { cookie } = await leader('bishopric')
     const path = `/api/portal/accounts/${account.id}`
-    expect((await call('PUT', path, { cookie, body: { password: 'a brand new password' } })).status).toBe(404)
+    expect((await call('PUT', path, { cookie, body: { name: 'Mine now' } })).status).toBe(404)
     expect((await call('DELETE', path, { cookie })).status).toBe(404)
-    const body = { name: 'New', email: 'new@example.com', role: 'site_owner', password: 'temporary password' }
+    expect((await call('POST', `${path}/invite`, { cookie })).status).toBe(404)
+    const body = { name: 'New', email: 'new@example.com', role: 'site_owner' }
     expect((await call('POST', '/api/portal/accounts', { cookie, body })).status).toBe(400)
     expect(ROLES).not.toContain('site_owner')
     for (const password of ['!', PASSWORD]) {

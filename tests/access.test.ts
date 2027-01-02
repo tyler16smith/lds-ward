@@ -42,6 +42,10 @@ describe('who can call what', () => {
       'POST /api/invite/:token',
       'POST /api/musical',
       'POST /api/photos',
+      // A leader choosing a password. The first emails a link and never says whether there's an account; the others need it.
+      'POST /api/portal/link',
+      'POST /api/portal/link/check',
+      'POST /api/portal/link/password',
       'POST /api/portal/login',
       'POST /api/portal/logout',
       'POST /api/prayer',

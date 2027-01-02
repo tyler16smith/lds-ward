@@ -22,6 +22,8 @@ export default defineConfig({
       GOOGLE_CLIENT_SECRET: '',
       CONNECTION_ENCRYPTION_KEY: '',
       SITE_OWNER_EMAIL: '',
+      RESEND_API_KEY: '',
+      MAIL_FROM: '',
     },
   },
 })

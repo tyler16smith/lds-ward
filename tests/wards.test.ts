@@ -72,7 +72,7 @@ async function setUp() {
     await db.insert(t.musicalSignups).values({ wardId, name, piece: name })
     await db.insert(t.rsvpEvents).values({ wardId, title: name })
     await db.insert(t.rsvpResponses).values({ wardId, eventId: id, name, attending: true })
-    await addAccount('activities', { wardId, name, email: `target${wardId}@example.com` })
+    await addAccount('activities', { wardId, name, email: `target${wardId}@example.com`, mustChangePassword: true })
     await db.insert(t.textThreads).values({ wardId, mobile: SAM, memberId: id })
     await db.insert(t.outreachRepeats).values({
       wardId, body: name, typeId: id, audience: name, rule: { who: 'all', changed: [], notBooked: null, withinDays: 0 }, months: 3, startsOn: DAY, nextOn: DAY,
@@ -170,6 +170,7 @@ const withIds: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'PUT /api/portal/accounts/:id': () => ({ name: 'New' }),
   'DELETE /api/portal/accounts/:id': () => undefined,
   'POST /api/portal/accounts/:id/restore': () => undefined,
+  'POST /api/portal/accounts/:id/invite': () => undefined,
   'PUT /api/portal/announcements/:id': () => ({ body: 'New' }),
   'DELETE /api/portal/announcements/:id': () => undefined,
   'PUT /api/portal/appointments/:id': (id) => ({ ...move, leaderId: id }),
@@ -239,7 +240,7 @@ const others: Partial<Record<ApiKey, (id: number) => unknown>> = {
   'POST /api/musical': () => ({ name: 'Jo', piece: 'Song' }),
   'POST /api/rsvp': (id) => ({ eventId: id, name: 'Jo', attending: true }),
   'POST /api/portal/texting': () => ({ smsName: 'New' }),
-  'POST /api/portal/accounts': (id) => ({ name: 'Jo', email: 'jo@example.com', role: 'clerk', password: 'a long temporary one', leaderId: id }),
+  'POST /api/portal/accounts': (id) => ({ name: 'Jo', email: 'jo@example.com', role: 'clerk', leaderId: id }),
   'POST /api/portal/announcements': () => ({ body: 'Hi' }),
   'POST /api/portal/appointments': (id) => ({ ...booking, typeId: id, leaderId: id }),
   'POST /api/portal/my-calendar/google': () => undefined,
@@ -415,7 +416,7 @@ describe('ids sent from the browser', () => {
       ['POST', '/api/portal/outreach', { requestKey: '7d1c2f0e-3b8a-4c55-9a51-2f4f1f0f7a11', audience: 'x', body: 'Hi', typeId: null, memberIds: [2] }, 400],
       ['POST', '/api/portal/outreach', { requestKey: '7d1c2f0e-3b8a-4c55-9a51-2f4f1f0f7a12', audience: 'x', body: '{booking link}', typeId: 2, memberIds: [1] }, 404],
       ['POST', '/api/portal/outreach', { requestKey: '7d1c2f0e-3b8a-4c55-9a51-2f4f1f0f7a13', audience: 'x', body: 'See {link}', eventId: 2, memberIds: [1] }, 404],
-      ['POST', '/api/portal/accounts', { name: 'Jo', email: 'jo@example.com', role: 'clerk', password: 'a long temporary one', leaderId: 2 }, 404],
+      ['POST', '/api/portal/accounts', { name: 'Jo', email: 'jo@example.com', role: 'clerk', leaderId: 2 }, 404],
       ['PUT', '/api/portal/accounts/1', { leaderId: 2 }, 404],
       ['POST', '/api/portal/leaders', { calling: 'Clerk', memberId: 2 }, 404],
       ['PUT', '/api/portal/leaders/1', { memberId: 2 }, 404],

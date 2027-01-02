@@ -39,7 +39,7 @@ Seeding only fills an empty database. `npm run db:seed -- --reset` erases your l
 | Clerks | Everything except messages, appointments, schedules and accounts |
 | Activities and committees | Calendar, announcements, photos and signups |
 
-Give each person their own account under Portal accounts, with a temporary password they replace when they first sign in. If the email is a Google account, they can choose **Continue with Google** instead and never need the password.
+Give each person their own account under Portal accounts, then choose **Send invite**. The email has a link, good for 7 days, where they choose a password or continue with Google. Anyone who loses it, or forgets their password, can get a new link from the sign-in page.
 
 ## Wards
 
@@ -161,6 +161,14 @@ Leaders whose account uses their Google email can sign in with it. The button sh
 
 `SITE_OWNER_EMAIL` is the Google account of whoever runs the site. Signed in with Google, it opens every ward's portal, with everything but the notes people write to their leaders. Each ward it opens lists it under Portal accounts as "Site owner". Separate several people's emails with commas. They share that account. Taking an email out ends its sessions.
 
+## Email
+
+Invites and password links go through [Resend](https://resend.com). Until it's set up, the real site can't send them, and leaders can still sign in with Google. On your computer, emails are printed in the terminal. A preview never sends any.
+
+1. In Resend, add the site's domain and put the DNS records it lists in Cloudflare. Leave click and open tracking off.
+2. Put the sender's address, on that domain, in `MAIL_FROM` in `wrangler.jsonc`.
+3. Run `npx wrangler secret put RESEND_API_KEY --env production`.
+
 ## Leaders' calendars
 
 Leaders open **Your calendar** in the portal. First, match each account to its leader under **Portal accounts**. The private link for Apple Calendar and Outlook only needs `APP_URL`. Google Calendar needs this once:
@@ -187,7 +195,7 @@ Without these, **Connect** adds a test account locally, and the real site offers
 - **Text a list** sends 20 at a time while the page is open. Closing it stops the list, and **Continue** picks up where it left off without texting anyone twice.
 - Texts are deleted after 12 months, and notes to a leader 90 days after the appointment.
 - Leaders can turn on **Your text alerts** to get a text when someone replies. It goes to whoever the conversation is assigned to, then whoever wrote the text, or whoever the appointment is with, and says who replied but not what they said. One person in each group can also take the alerts that belong to nobody else. Short answers like "thanks" don't send one.
-- The site doesn't send email.
+- The site only emails leaders, about their own account.
 - Come Follow Me links to the Church site. Lesson text isn't republished.
 
 ## Two photos aren't in this repo

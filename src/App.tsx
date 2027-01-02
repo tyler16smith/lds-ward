@@ -27,6 +27,9 @@ const SurveyPage = lazyPage(() => import('./pages/SurveyPage'))
 // Members never need the portal, so they don't download it.
 const PortalPage = lazyPage(() => import('./pages/portal/PortalPage'))
 
+// Only leaders get a link to it.
+const PasswordLinkPage = lazyPage(() => import('./pages/PasswordLinkPage'))
+
 // Shows every shared component. Left out of the real site.
 const DesignPage = import.meta.env.DEV ? lazyPage(() => import('./pages/DesignPage')) : null
 
@@ -57,6 +60,7 @@ export default function App() {
         <Route path="/texts" element={<TextsPage />} />
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/password" element={<PasswordLinkPage />} />
         <Route path="/portal/:section?" element={<PortalPage />} />
         {DesignPage && <Route path="/design" element={<DesignPage />} />}
         <Route path="*" element={<NotFoundPage />} />

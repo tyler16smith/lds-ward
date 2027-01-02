@@ -9,10 +9,6 @@ export const SITE_NAME = 'ldsward.app'
 /** Where anyone can read the code. */
 export const CODE_URL = 'https://github.com/tyler16smith/lds-ward'
 
-/** The Church asks for this on any site made for a calling (General Handbook 38.8.21.2). Keep it on every footer. */
-export const DISCLAIMER =
-  'This is not an official website of The Church of Jesus Christ of Latter-day Saints, and the Church doesn’t sponsor it.'
-
 /** Ward details that leaders edit in the portal, loaded once by the layout. */
 export type SiteRequest = ApiResult<Response<'GET /api/site'>>
 export const SiteContext = createContext<SiteRequest | undefined>(undefined)

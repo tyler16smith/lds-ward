@@ -1,6 +1,7 @@
 import { ActionButton, ConfirmButton, Form, List, ListItem, Load, Skeleton, SkeletonList, TextField } from '../../components/ui'
 import { Select } from '../../components/ui/dropdowns'
 import { api, type Response } from '../../lib/api'
+import { formatInstant } from '../../lib/dates'
 import { read } from '../../lib/forms'
 import { useApi } from '../../lib/useApi'
 import { isWardLeader } from '../../../shared/callings.ts'
@@ -30,7 +31,11 @@ function LeaderField({ value }: { value?: number | null }) {
   )
 }
 
-const passwordHint = 'At least 12 characters. Share it privately. They choose their own when they sign in, unless they use Google.'
+/** Where they are in setting up an account someone made for them. */
+const setupOf = ({ releasedAt, mustChangePassword, invitedAt }: Account) =>
+  releasedAt
+    ? 'Released, so they can’t sign in'
+    : mustChangePassword && (invitedAt ? `Invited ${formatInstant(invitedAt)}, hasn’t signed in yet` : 'Not invited yet')
 
 function NewAccount({ onDone }: { onDone: () => void }) {
   return (
@@ -43,7 +48,6 @@ function NewAccount({ onDone }: { onDone: () => void }) {
             name: text('name'),
             email: text('email'),
             role: choice<WardRole>('role'),
-            password: text('password'),
             leaderId: number('leaderId'),
           },
         })
@@ -51,16 +55,15 @@ function NewAccount({ onDone }: { onDone: () => void }) {
       }}
     >
       <TextField label="Name" name="name" required />
-      <TextField label="Email" name="email" type="email" autoComplete="off" required />
-      <Select label="Role" name="role" options={roleOptions} defaultValue="activities" />
       <TextField
-        label="Temporary password"
-        name="password"
-        minLength={12}
+        label="Email"
+        name="email"
+        type="email"
         autoComplete="off"
+        hint="They’ll sign in with it. Nothing is sent until you choose Send invite in the list."
         required
-        hint={passwordHint}
       />
+      <Select label="Role" name="role" options={roleOptions} defaultValue="activities" />
       <LeaderField />
     </Form>
   )
@@ -85,7 +88,7 @@ function EditAccount({
           id: account.id,
           body: isMe
             ? { name: text('name'), leaderId }
-            : { name: text('name'), role: choice<WardRole>('role'), password: text('password') || undefined, leaderId },
+            : { name: text('name'), role: choice<WardRole>('role'), leaderId },
         })
         onDone()
       }}
@@ -93,16 +96,7 @@ function EditAccount({
       <TextField label="Name" name="name" defaultValue={account.name} required />
       <LeaderField value={account.leaderId} />
       {!isMe && (
-        <>
-          <Select label="Role" name="role" options={roleOptions} defaultValue={account.role} />
-          <TextField
-            label="New temporary password"
-            name="password"
-            minLength={12}
-            autoComplete="off"
-            hint={`Only if they’re locked out. ${passwordHint}`}
-          />
-        </>
+        <Select label="Role" name="role" options={roleOptions} defaultValue={account.role} />
       )}
     </Form>
   )
@@ -114,7 +108,7 @@ export default function Accounts({ userId }: { userId: number }) {
   return (
     <Section
       title="Portal accounts"
-      intro="Give each leader their own account, and say which leader they are. Their account then ends when they’re released."
+      intro="Give each leader their own account, then send them an invite. They sign in with Google or choose a password. If you say which leader they are, the account ends when they’re released."
       add={{ label: 'Add account', form: <NewAccount onDone={reload} /> }}
     >
       <Load request={request} skeleton={<SkeletonList actions={<Skeleton className="w-24" />} />}>
@@ -127,8 +121,7 @@ export default function Accounts({ userId }: { userId: number }) {
                 detail={[
                   account.role !== 'site_owner' && account.email,
                   ROLE_LABELS[account.role],
-                  account.releasedAt && 'Released, so they can’t sign in',
-                  !account.releasedAt && account.mustChangePassword && 'Hasn’t chosen a password yet',
+                  setupOf(account),
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -139,6 +132,14 @@ export default function Accounts({ userId }: { userId: number }) {
                 actions={
                   account.id !== userId && account.role !== 'site_owner' && (
                     <>
+                      {!account.releasedAt && account.mustChangePassword && (
+                        <ActionButton
+                          variant={account.invitedAt ? 'ghost' : 'secondary'}
+                          onAction={() => api('POST /api/portal/accounts/:id/invite', { id: account.id }).then(reload)}
+                        >
+                          {account.invitedAt ? 'Send again' : 'Send invite'}
+                        </ActionButton>
+                      )}
                       {account.releasedAt && (
                         <ActionButton
                           onAction={() => api('POST /api/portal/accounts/:id/restore', { id: account.id }).then(reload)}

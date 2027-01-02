@@ -1,8 +1,7 @@
-import { APP_NAME, RUN_BY, SUPPORT_EMAIL } from '../../shared/about.ts'
+import { APP_NAME, DISCLAIMER, RUN_BY, SUPPORT_EMAIL } from '../../shared/about.ts'
 import { NUMBER_GROUPS, NUMBER_LABELS, WHO_READS } from '../../shared/texting.ts'
 import WardName from '../components/WardName'
 import { ArrowLink, Page } from '../components/ui'
-import { DISCLAIMER } from '../lib/site'
 
 export function TermsPage() {
   return (
@@ -98,6 +97,11 @@ export function PrivacyPage() {
         </p>
         <h2 className="text-2xl">Signing in with Google</h2>
         <p>Ward leaders can sign in with Google instead of a password. We ask Google only for the account’s email.</p>
+        <h2 className="text-2xl">Email</h2>
+        <p>
+          We only email ward leaders, about their own account: an invite, or a link to choose a password. A company called
+          Resend carries the emails for us.
+        </p>
         <h2 className="text-2xl">Leaders’ calendars</h2>
         <p>
           Ward leaders can choose to connect Google Calendar or subscribe with a private link. Their calendar shows “Ward

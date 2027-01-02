@@ -436,6 +436,8 @@ export const portalUsers = pgTable('portal_users', {
   alertedAt: timestamp('alerted_at', { withTimezone: true }),
   /** Whether an alert is still to come, at `alertedAt`. */
   alertWaiting: boolean('alert_waiting').notNull().default(false),
+  // When a leader last emailed them an invite.
+  invitedAt: timestamp('invited_at', { withTimezone: true }),
   // When their calling ended. They can't sign in after that, unless the bishopric lets them back in.
   releasedAt: timestamp('released_at', { withTimezone: true }),
   // Tyler paused what they send then.
@@ -486,6 +488,15 @@ export const sessions = pgTable('sessions', {
     .references(() => portalUsers.id, { onDelete: 'cascade' }),
   // Set only when the site's owner signed in with Google. The session then works in every ward.
   ownerEmail: text('owner_email'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+})
+
+/** Emailed links for choosing a password (server/password-links.ts). Only a hash of each is kept. */
+export const passwordLinks = pgTable('password_links', {
+  tokenHash: text('token_hash').primaryKey(),
+  userId: integer('user_id')
+    .notNull()
+    .references(() => portalUsers.id, { onDelete: 'cascade' }),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 })
 

@@ -18,6 +18,12 @@ export const LOGIN_ADDRESS_LIMIT: Limit = { max: 50, minutes: 15 }
 /** Nobody starts many wards in an hour, and each try can tell whether an email has an account. */
 export const NEW_WARD_LIMIT: Limit = { max: 10, minutes: 60 }
 
+/** Links to choose a password, for one email. Enough for a lost one, and not enough to bury someone in them. */
+export const PASSWORD_LINK_LIMIT: Limit = { max: 5, minutes: 60 }
+/** Invites to one person, and from one ward. Anyone can start a ward, so nobody can use one to email strangers in bulk. */
+export const INVITE_LIMIT: Limit = { max: 3, minutes: 60 }
+export const WARD_INVITE_LIMIT: Limit = { max: 30, minutes: 24 * 60 }
+
 export function clientAddress(c: Context) {
   const { addressHeader } = host()
   return (addressHeader && c.req.header(addressHeader)) || 'local'

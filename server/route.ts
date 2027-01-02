@@ -23,7 +23,7 @@ type Args<S extends z.ZodType | undefined> = {
 /** Endpoints that aren't inside a ward, like signing in. isSitePath() lists them. */
 type SiteKey = Extract<
   ApiKey,
-  `${string} /api/${'health' | 'wards' | 'portal/login' | 'portal/logout' | 'portal/me'}`
+  `${string} /api/${'health' | 'wards' | 'portal/login' | 'portal/logout' | 'portal/me' | `portal/link${string}`}`
 >
 
 type Handler<K extends ApiKey, A> = (args: A) => Promise<Api[K]['res']> | Api[K]['res']
